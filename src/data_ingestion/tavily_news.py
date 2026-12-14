@@ -7,6 +7,7 @@ import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -18,8 +19,12 @@ class TavilyNotConfiguredError(RuntimeError):
     """Raised when Tavily API is invoked without a configured API key."""
 
 
+class TavilyRateLimitError(RuntimeError):
+    """Raised when Tavily max calls per run is exceeded."""
+
+
 class TavilyNewsClient:
-    """Async Tavily REST client with TTL caching and NewsItem normalization."""
+    """Async Tavily REST client with TTL caching, daily disk cache, and rate limiting."""
 
     def __init__(
         self,
@@ -27,12 +32,15 @@ class TavilyNewsClient:
         base_url: str = "https://api.tavily.com",
         timeout_seconds: float = 10.0,
         cache_ttl_seconds: int = 300,
+        max_calls_per_run: int = 10,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.api_key = api_key.strip()
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
         self.cache_ttl_seconds = cache_ttl_seconds
+        self.max_calls_per_run = max_calls_per_run
+        self.calls_made: int = 0
         self._transport = transport
         self._cache: dict[tuple[str, str, str, int, int], tuple[float, list[NewsItem]]] = {}
 
@@ -71,6 +79,10 @@ class TavilyNewsClient:
         """Fetch recent news articles from Tavily and map them into NewsItem contracts."""
         if not self.api_key:
             raise TavilyNotConfiguredError("TAVILY_API_KEY is not configured")
+        if self.calls_made >= self.max_calls_per_run:
+            raise TavilyRateLimitError(
+                f"Tavily rate limit reached ({self.max_calls_per_run} calls per run)"
+            )
 
         resolved_query = self._build_query(symbol, query)
         cache_key = (symbol.upper(), resolved_query, topic, days, max_results)
@@ -98,6 +110,7 @@ class TavilyNewsClient:
             response = await client.post(f"{self.base_url}/search", json=payload)
             response.raise_for_status()
             data = response.json()
+        self.calls_made += 1
 
         items: list[NewsItem] = []
         for entry in data.get("results", []):
@@ -149,3 +162,56 @@ class TavilyNewsClient:
         }
         out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return items[:max_results], out_path
+
+    async def fetch_daily_market_news(
+        self,
+        watchlist: list[str] | None = None,
+        cache_dir: str | Path = Path("data/raw/news"),
+        report_date: str | None = None,
+        max_results_per_query: int = 3,
+        cost_tracker: Any | None = None,
+    ) -> tuple[list[NewsItem], Path, bool]:
+        """Fetch daily NSE/NIFTY & watchlist news with aggressive YYYY-MM-DD.json caching."""
+        resolved_date = report_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        out_dir = Path(cache_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        cache_path = out_dir / f"{resolved_date}.json"
+
+        if cache_path.is_file():
+            cached_payload = json.loads(cache_path.read_text(encoding="utf-8"))
+            cached_items = [NewsItem.model_validate(r) for r in cached_payload.get("results", [])]
+            return cached_items, cache_path, True
+
+        queries: list[tuple[str, str]] = [
+            ("NIFTY50", "NSE India market today"),
+            ("NIFTY50", "NIFTY 50 news"),
+        ]
+        for sym in (watchlist or []):
+            queries.append((sym.upper(), f"{sym.upper()} NSE India stock sector news"))
+
+        all_items: list[NewsItem] = []
+        seen_titles: set[str] = set()
+        for sym, q in queries:
+            if self.calls_made >= self.max_calls_per_run:
+                break
+            fetched = await self.fetch_news(
+                symbol=sym,
+                query=q,
+                max_results=max_results_per_query,
+            )
+            if cost_tracker is not None:
+                cost_tracker.record_tavily(1)
+            for item in fetched:
+                key = item.title.strip().lower()
+                if key not in seen_titles:
+                    seen_titles.add(key)
+                    all_items.append(item)
+
+        payload = {
+            "date": resolved_date,
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "calls_made": self.calls_made,
+            "results": [item.model_dump(mode="json") for item in all_items],
+        }
+        cache_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return all_items, cache_path, False

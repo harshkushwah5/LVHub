@@ -116,6 +116,16 @@ class SharedResearchCore:
                     reject_reason TEXT,
                     executed_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS news_sentiment (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    date TEXT NOT NULL,
+                    headline TEXT NOT NULL,
+                    sentiment TEXT NOT NULL,
+                    score REAL NOT NULL,
+                    summary TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
         self._db_initialized = True
@@ -184,6 +194,16 @@ class SharedResearchCore:
                 realized_pnl DOUBLE PRECISION NOT NULL,
                 reject_reason TEXT,
                 executed_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS news_sentiment (
+                id BIGSERIAL PRIMARY KEY,
+                date TEXT NOT NULL,
+                headline TEXT NOT NULL,
+                sentiment TEXT NOT NULL,
+                score DOUBLE PRECISION NOT NULL,
+                summary TEXT NOT NULL,
+                source TEXT NOT NULL,
+                created_at TEXT NOT NULL
             );
             """
         )
@@ -340,6 +360,114 @@ class SharedResearchCore:
             ]
 
         return await asyncio.to_thread(_query)
+
+    async def save_news_sentiment_records(
+        self,
+        report_date: str,
+        articles: list[dict[str, Any]],
+    ) -> int:
+        """Persist classified news sentiment rows (date, headline, sentiment, score) to DB."""
+        if not self.has_persistence or not articles:
+            return 0
+        now = datetime.now(timezone.utc).isoformat()
+
+        if self.uses_postgres:
+            conn = await self._pg_connect()
+            try:
+                await self._ensure_pg_schema(conn)
+                for art in articles:
+                    await conn.execute(
+                        """
+                        INSERT INTO news_sentiment
+                            (date, headline, sentiment, score, summary, source, created_at)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7)
+                        """,
+                        report_date,
+                        str(art.get("headline", "")),
+                        str(art.get("sentiment", "NEUTRAL")),
+                        float(art.get("score", 0.0)),
+                        str(art.get("summary", "")),
+                        str(art.get("source", "tavily")),
+                        now,
+                    )
+                return len(articles)
+            finally:
+                await conn.close()
+
+        def _insert_many() -> int:
+            self._ensure_schema_sync()
+            with self._connect_sync() as conn:
+                conn.executemany(
+                    """
+                    INSERT INTO news_sentiment
+                        (date, headline, sentiment, score, summary, source, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            report_date,
+                            str(art.get("headline", "")),
+                            str(art.get("sentiment", "NEUTRAL")),
+                            float(art.get("score", 0.0)),
+                            str(art.get("summary", "")),
+                            str(art.get("source", "tavily")),
+                            now,
+                        )
+                        for art in articles
+                    ],
+                )
+            return len(articles)
+
+        return await asyncio.to_thread(_insert_many)
+
+    async def list_news_sentiment(
+        self,
+        report_date: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Query persisted news_sentiment records from PostgreSQL or SQLite."""
+        if not self.has_persistence:
+            return []
+
+        if self.uses_postgres:
+            conn = await self._pg_connect()
+            try:
+                await self._ensure_pg_schema(conn)
+                if report_date:
+                    rows = await conn.fetch(
+                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
+                        "FROM news_sentiment WHERE date = $1 ORDER BY id DESC LIMIT $2",
+                        report_date,
+                        limit,
+                    )
+                else:
+                    rows = await conn.fetch(
+                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
+                        "FROM news_sentiment ORDER BY id DESC LIMIT $1",
+                        limit,
+                    )
+                return [dict(r) for r in rows]
+            finally:
+                await conn.close()
+
+        def _query_rows() -> list[dict[str, Any]]:
+            self._ensure_schema_sync()
+            with self._connect_sync() as conn:
+                if report_date:
+                    rows = conn.execute(
+                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
+                        "FROM news_sentiment WHERE date = ? ORDER BY id DESC LIMIT ?",
+                        (report_date, limit),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
+                        "FROM news_sentiment ORDER BY id DESC LIMIT ?",
+                        (limit,),
+                    ).fetchall()
+            return [{k: r[k] for k in r.keys()} for r in rows]
+
+        return await asyncio.to_thread(_query_rows)
 
     async def save_historical_stats(
         self,
@@ -524,6 +652,114 @@ class SharedResearchCore:
             return [BacktestResult.model_validate_json(r["payload_json"]) for r in rows]
 
         return await asyncio.to_thread(_query)
+
+    async def save_news_sentiment_records(
+        self,
+        report_date: str,
+        articles: list[dict[str, Any]],
+    ) -> int:
+        """Persist classified news sentiment rows (date, headline, sentiment, score) to DB."""
+        if not self.has_persistence or not articles:
+            return 0
+        now = datetime.now(timezone.utc).isoformat()
+
+        if self.uses_postgres:
+            conn = await self._pg_connect()
+            try:
+                await self._ensure_pg_schema(conn)
+                for art in articles:
+                    await conn.execute(
+                        """
+                        INSERT INTO news_sentiment
+                            (date, headline, sentiment, score, summary, source, created_at)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7)
+                        """,
+                        report_date,
+                        str(art.get("headline", "")),
+                        str(art.get("sentiment", "NEUTRAL")),
+                        float(art.get("score", 0.0)),
+                        str(art.get("summary", "")),
+                        str(art.get("source", "tavily")),
+                        now,
+                    )
+                return len(articles)
+            finally:
+                await conn.close()
+
+        def _insert_many() -> int:
+            self._ensure_schema_sync()
+            with self._connect_sync() as conn:
+                conn.executemany(
+                    """
+                    INSERT INTO news_sentiment
+                        (date, headline, sentiment, score, summary, source, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            report_date,
+                            str(art.get("headline", "")),
+                            str(art.get("sentiment", "NEUTRAL")),
+                            float(art.get("score", 0.0)),
+                            str(art.get("summary", "")),
+                            str(art.get("source", "tavily")),
+                            now,
+                        )
+                        for art in articles
+                    ],
+                )
+            return len(articles)
+
+        return await asyncio.to_thread(_insert_many)
+
+    async def list_news_sentiment(
+        self,
+        report_date: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Query persisted news_sentiment records from PostgreSQL or SQLite."""
+        if not self.has_persistence:
+            return []
+
+        if self.uses_postgres:
+            conn = await self._pg_connect()
+            try:
+                await self._ensure_pg_schema(conn)
+                if report_date:
+                    rows = await conn.fetch(
+                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
+                        "FROM news_sentiment WHERE date = $1 ORDER BY id DESC LIMIT $2",
+                        report_date,
+                        limit,
+                    )
+                else:
+                    rows = await conn.fetch(
+                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
+                        "FROM news_sentiment ORDER BY id DESC LIMIT $1",
+                        limit,
+                    )
+                return [dict(r) for r in rows]
+            finally:
+                await conn.close()
+
+        def _query_rows() -> list[dict[str, Any]]:
+            self._ensure_schema_sync()
+            with self._connect_sync() as conn:
+                if report_date:
+                    rows = conn.execute(
+                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
+                        "FROM news_sentiment WHERE date = ? ORDER BY id DESC LIMIT ?",
+                        (report_date, limit),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
+                        "FROM news_sentiment ORDER BY id DESC LIMIT ?",
+                        (limit,),
+                    ).fetchall()
+            return [{k: r[k] for k in r.keys()} for r in rows]
+
+        return await asyncio.to_thread(_query_rows)
 
     def record_execution_feedback(self, record: ExecutionFeedbackRecord) -> ExecutionFeedbackSummary:
         """Store execution feedback (fills, slippage, realized P&L, rejects) from LVTrade."""

@@ -11,13 +11,20 @@ from pathlib import Path
 from typing import Any
 
 from src.agents.historical.agent import HistoricalDataAgent
+from src.agents.leaf_agents import NewsSentimentAgent
 from src.agents.strategy.agent import StrategyTestingAgent
 from src.core.config import Settings, get_settings
+from src.core.cost_tracker import ApiCostTracker
 from src.core.database import SharedResearchCore
 from src.core.logging import configure_logging
-from src.core.reporting import generate_daily_report, generate_strategy_comparison_report
+from src.core.reporting import (
+    generate_daily_report,
+    generate_strategy_comparison_report,
+    load_lvtrade_fii_dii,
+)
 from src.data_ingestion.market_loader import generate_synthetic_ohlcv
 from src.gate.release_gate import ReleaseGate
+from src.integrations.openai_client import OpenAISummarizer
 from src.integrations.tavily_client import TavilyNewsClient, TavilyNotConfiguredError
 from src.manager.manager import ResearchManager
 from src.messaging.event_bus import InMemoryEventBus
@@ -39,6 +46,7 @@ def _fresh_sample_bars(n_bars: int = 90) -> list:
 def _build_runtime(
     cfg: Settings,
     tavily_client: TavilyNewsClient | None = None,
+    openai_summarizer: OpenAISummarizer | None = None,
 ) -> dict[str, Any]:
     monitor = HealthMonitor()
     audit = LogAuditAnalyzer()
@@ -53,6 +61,11 @@ def _build_runtime(
         base_url=cfg.tavily_base_url,
         timeout_seconds=cfg.tavily_timeout_seconds,
         cache_ttl_seconds=cfg.tavily_cache_ttl_seconds,
+    )
+    summarizer = openai_summarizer or OpenAISummarizer(
+        api_key=cfg.openai_api_key,
+        model=cfg.openai_model,
+        timeout_seconds=cfg.openai_timeout_seconds,
     )
     gate = ReleaseGate(
         event_bus=bus,
@@ -73,15 +86,20 @@ def _build_runtime(
         monitor, audit, core, lvtrade_db_path=cfg.lvtrade_db_path
     )
     strategy_agent = StrategyTestingAgent(monitor, audit, shared_core=core)
+    news_agent = NewsSentimentAgent(
+        monitor, audit, tavily_client=tavily, openai_summarizer=summarizer, shared_core=core
+    )
     return {
         "monitor": monitor,
         "audit": audit,
         "core": core,
         "tavily": tavily,
+        "summarizer": summarizer,
         "gate": gate,
         "manager": manager,
         "historical_agent": historical_agent,
         "strategy_agent": strategy_agent,
+        "news_agent": news_agent,
     }
 
 
@@ -160,25 +178,17 @@ async def run_all_cmd(
     symbol: str = "NIFTY50",
     report_dir: str | Path | None = None,
     tavily_client: TavilyNewsClient | None = None,
+    openai_summarizer: OpenAISummarizer | None = None,
     interactive_approve: bool = False,
 ) -> dict[str, Any]:
-    """Run full pipeline (Historical -> Strategy -> Release Gate) with graceful failure isolation."""
-    rt = _build_runtime(cfg, tavily_client=tavily_client)
+    """Run full pipeline (Historical -> News/Sentiment -> Strategy -> Release Gate) with cost tracking."""
+    rt = _build_runtime(cfg, tavily_client=tavily_client, openai_summarizer=openai_summarizer)
     core: SharedResearchCore = rt["core"]
     await core.initialize_db()
+    cost_tracker = ApiCostTracker(csv_path=cfg.processed_data_dir / "api_costs.csv")
     errors: list[str] = []
 
-    tavily_items: list[dict[str, Any]] = []
-    tavily_raw_file: str | None = None
-    try:
-        tavily_res = await run_tavily_cmd(cfg, symbol=symbol, tavily_client=rt["tavily"])
-        tavily_items = tavily_res["results"]
-        tavily_raw_file = tavily_res["raw_file"]
-    except TavilyNotConfiguredError:
-        pass
-    except Exception as exc:  # noqa: BLE001
-        errors.append(f"tavily: {exc}")
-
+    # 1. Historical Data Agent
     hist_stats: dict[str, Any] = {}
     try:
         if cfg.lvtrade_db_path.is_file():
@@ -186,6 +196,20 @@ async def run_all_cmd(
     except Exception as exc:  # noqa: BLE001
         errors.append(f"historical: {exc}")
 
+    # 2. News & Sentiment Agent (daily cache + OpenAI top-5 + DB)
+    news_bundle: dict[str, Any] = {"overall_score": 0.0, "overall_label": "NEUTRAL", "articles": []}
+    try:
+        news_bundle = await rt["news_agent"].run_daily_news_pipeline(
+            watchlist=[symbol] if symbol != "NIFTY50" else None,
+            cache_dir=cfg.raw_data_dir / "news",
+            cost_tracker=cost_tracker,
+        )
+    except TavilyNotConfiguredError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"news_sentiment: {exc}")
+
+    # 3. Strategy Testing Agent
     bars = _fresh_sample_bars(120)
     out_dir = Path(report_dir) if report_dir else cfg.processed_data_dir / "reports"
     strategy_comp: dict[str, Any] = {"best_strategy": None, "rankings": []}
@@ -201,12 +225,30 @@ async def run_all_cmd(
     except Exception as exc:  # noqa: BLE001
         errors.append(f"strategy: {exc}")
 
+    # 4. Research Manager + Release Gate (inject BEARISH sentiment warning if applicable)
     summary = await rt["manager"].run_research_cycle(
         ResearchTaskRequest(symbol=symbol, timeframe="1h", bars=bars)
     )
     gate_record = summary.release_gate
+    if news_bundle.get("overall_label") == "BEARISH":
+        gate_record.recommendation.risk_warnings.append(
+            f"Market Context BEARISH (score={news_bundle.get('overall_score', 0.0):+.2f}); review before execution."
+        )
     if interactive_approve and gate_record.data_quality_passed:
         gate_record = await rt["gate"].prompt_cli_approval(gate_record.release_id)
+
+    fii_dii = load_lvtrade_fii_dii()
+    market_context = {
+        "overall_label": news_bundle.get("overall_label", "NEUTRAL"),
+        "overall_score": news_bundle.get("overall_score", 0.0),
+        "sector_outlook": f"Sentiment {news_bundle.get('overall_label', 'NEUTRAL')} across {len(news_bundle.get('articles', []))} analyzed headlines.",
+        "articles": news_bundle.get("articles", []),
+        "fii_dii": fii_dii,
+    }
+    tavily_items = [
+        {"title": a.get("headline"), "source": a.get("source", "tavily"), "body": a.get("summary", "")}
+        for a in news_bundle.get("articles", [])
+    ]
 
     report_path = generate_daily_report(
         symbol=symbol,
@@ -215,16 +257,22 @@ async def run_all_cmd(
         historical_stats=hist_stats or None,
         strategy_comparison=strategy_comp,
         release_gate_records=[gate_record.model_dump(mode="json")],
+        market_context=market_context,
     )
+    cost_csv = cost_tracker.flush_daily()
     return {
         "task_id": summary.task_id,
         "symbol": symbol,
         "best_strategy": strategy_comp["best_strategy"],
+        "sentiment_label": news_bundle.get("overall_label", "NEUTRAL"),
+        "sentiment_score": news_bundle.get("overall_score", 0.0),
         "gate_status": gate_record.human_approval_status.value,
-        "tavily_raw_file": tavily_raw_file,
+        "news_cache_file": news_bundle.get("cache_file"),
         "comparison_md": str(comp_md_path) if comp_md_path else None,
         "comparison_csv": str(comp_csv_path) if comp_csv_path else None,
         "report_path": str(report_path),
+        "api_costs_csv": str(cost_csv),
+        "api_costs": cost_tracker.summary(),
         "errors": errors,
     }
 
