@@ -126,12 +126,20 @@ class ResearchManager(TrackedComponent):
 
         async def _orchestrate() -> CombinedResearchSummary:
             if checkpoint.pending_agents:
+                pending_keys = list(checkpoint.pending_agents)
                 results = await asyncio.gather(
-                    *(self._run_single_agent(key, task, correlation_id) for key in checkpoint.pending_agents)
+                    *(self._run_single_agent(key, task, correlation_id) for key in pending_keys),
+                    return_exceptions=True,
                 )
-                for key, payload in results:
-                    checkpoint.completed_agents[key] = payload
-                checkpoint.pending_agents = []
+                still_pending: list[str] = []
+                for key, outcome in zip(pending_keys, results):
+                    if isinstance(outcome, BaseException):
+                        checkpoint.completed_agents[key] = {"error": str(outcome)}
+                        still_pending.append(key)
+                    else:
+                        _, payload = outcome
+                        checkpoint.completed_agents[key] = payload
+                checkpoint.pending_agents = still_pending
                 checkpoint.updated_at = utc_now()
                 self._checkpoints[checkpoint.task_id] = checkpoint
 

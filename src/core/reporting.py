@@ -2,9 +2,30 @@
 
 from __future__ import annotations
 
+import csv
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+
+def ascii_equity_curve(values: list[float], width: int = 24) -> str:
+    """Render a compact ASCII sparkline for an equity curve."""
+    if not values:
+        return "-"
+    blocks = " .:-=+*#%@"
+    if len(values) > width:
+        step = len(values) / width
+        sampled = [values[int(i * step)] for i in range(width)]
+    else:
+        sampled = list(values)
+    lo, hi = min(sampled), max(sampled)
+    span = hi - lo
+    if span <= 1e-9:
+        return "=" * len(sampled)
+    return "".join(
+        blocks[min(len(blocks) - 1, max(0, int(((v - lo) / span) * (len(blocks) - 1))))]
+        for v in sampled
+    )
 
 
 def render_daily_report_markdown(
@@ -124,3 +145,95 @@ def generate_daily_report(
     )
     out_path.write_text(content, encoding="utf-8")
     return out_path
+
+
+def generate_strategy_comparison_report(
+    symbol: str,
+    comparison: dict[str, Any],
+    output_dir: str | Path = Path("data/processed/reports"),
+    report_date: str | None = None,
+) -> tuple[Path, Path]:
+    """Generate Markdown and CSV strategy comparison reports with ASCII equity curves."""
+    resolved_date = report_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    md_path = out_dir / f"strategy_comparison_{resolved_date}.md"
+    csv_path = out_dir / f"strategy_comparison_{resolved_date}.csv"
+
+    rankings: list[dict[str, Any]] = list(comparison.get("rankings") or [])
+    if rankings:
+        best_sharpe = max(rankings, key=lambda r: float(r.get("annualized_sharpe", 0.0)))["strategy_name"]
+        best_pf = max(rankings, key=lambda r: float(r.get("profit_factor", 0.0)))["strategy_name"]
+        best_win = max(rankings, key=lambda r: float(r.get("win_rate", 0.0)))["strategy_name"]
+        best_exp = max(rankings, key=lambda r: float(r.get("expectancy", 0.0)))["strategy_name"]
+        lowest_dd = min(rankings, key=lambda r: float(r.get("max_drawdown_pct", 1.0)))["strategy_name"]
+    else:
+        best_sharpe = best_pf = best_win = best_exp = lowest_dd = "N/A"
+
+    md_lines: list[str] = [
+        f"# Strategy Comparison Report — {symbol} ({resolved_date})",
+        "",
+        f"- **Walk-Forward Split**: {int(float(comparison.get('train_ratio', 0.6)) * 100)}% Train / {int((1 - float(comparison.get('train_ratio', 0.6))) * 100)}% Test",
+        f"- **Top Risk-Adjusted Strategy**: `{comparison.get('best_strategy', 'N/A')}`",
+        "",
+        "## Best Performer Per Metric",
+        f"- **Best Sharpe**: `{best_sharpe}`",
+        f"- **Best Profit Factor**: `{best_pf}`",
+        f"- **Best Win Rate**: `{best_win}`",
+        f"- **Best Expectancy**: `{best_exp}`",
+        f"- **Lowest Max Drawdown**: `{lowest_dd}`",
+        "",
+        "## Comparison Table",
+        "| Strategy | Trades | Sample Flag | Sharpe | Profit Factor | Win Rate | Expectancy | Max DD % | Equity Curve |",
+        "|---|---:|---|---:|---:|---:|---:|---:|---|",
+    ]
+
+    csv_rows: list[dict[str, Any]] = []
+    for r in rankings:
+        trades = int(r.get("total_trades", 0))
+        insufficient = bool(r.get("insufficient_sample", trades < 30))
+        flag = "LOW_SAMPLE (<30)" if insufficient else "OK"
+        curve = ascii_equity_curve(r.get("equity_curve") or [])
+        md_lines.append(
+            f"| {r.get('strategy_name')} | {trades} | {flag} "
+            f"| {float(r.get('annualized_sharpe', 0.0)):.2f} "
+            f"| {float(r.get('profit_factor', 0.0)):.2f} "
+            f"| {float(r.get('win_rate', 0.0)):.1%} "
+            f"| {float(r.get('expectancy', 0.0)):.2f} "
+            f"| {float(r.get('max_drawdown_pct', 0.0)):.2%} "
+            f"| `{curve}` |"
+        )
+        csv_rows.append(
+            {
+                "strategy_name": r.get("strategy_name"),
+                "total_trades": trades,
+                "insufficient_sample": insufficient,
+                "annualized_sharpe": r.get("annualized_sharpe", 0.0),
+                "profit_factor": r.get("profit_factor", 0.0),
+                "win_rate": r.get("win_rate", 0.0),
+                "expectancy": r.get("expectancy", 0.0),
+                "max_drawdown_pct": r.get("max_drawdown_pct", 0.0),
+                "total_return_pct": r.get("total_return_pct", 0.0),
+            }
+        )
+
+    md_lines.append("")
+    md_path.write_text("\n".join(md_lines), encoding="utf-8")
+
+    fieldnames = [
+        "strategy_name",
+        "total_trades",
+        "insufficient_sample",
+        "annualized_sharpe",
+        "profit_factor",
+        "win_rate",
+        "expectancy",
+        "max_drawdown_pct",
+        "total_return_pct",
+    ]
+    with csv_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(csv_rows)
+
+    return md_path, csv_path

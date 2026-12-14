@@ -15,7 +15,7 @@ from src.agents.strategy.agent import StrategyTestingAgent
 from src.core.config import Settings, get_settings
 from src.core.database import SharedResearchCore
 from src.core.logging import configure_logging
-from src.core.reporting import generate_daily_report
+from src.core.reporting import generate_daily_report, generate_strategy_comparison_report
 from src.data_ingestion.market_loader import generate_synthetic_ohlcv
 from src.gate.release_gate import ReleaseGate
 from src.integrations.tavily_client import TavilyNewsClient, TavilyNotConfiguredError
@@ -59,6 +59,7 @@ def _build_runtime(
         health_monitor=monitor,
         min_sample_size=cfg.min_sample_size,
         max_p_value=cfg.min_significance_p_value,
+        audit_analyzer=audit,
     )
     manager = ResearchManager(
         health_monitor=monitor,
@@ -97,22 +98,35 @@ async def run_historical_cmd(cfg: Settings, db_path: str | None = None) -> dict[
     return await agent.run(task, "cli-historical")
 
 
-async def run_strategy_cmd(cfg: Settings, symbol: str = "NIFTY50") -> dict[str, Any]:
-    """Run StrategyTestingAgent comparison once on historical/sample OHLCV bars."""
+async def run_strategy_cmd(
+    cfg: Settings,
+    symbol: str = "NIFTY50",
+    report_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Run StrategyTestingAgent 60/40 walk-forward comparison and generate MD/CSV reports."""
     rt = _build_runtime(cfg)
     core: SharedResearchCore = rt["core"]
     await core.initialize_db()
     agent: StrategyTestingAgent = rt["strategy_agent"]
-    comparison = await agent.compare_strategies(
+    comparison = await agent.compare_all_strategies(
         symbol=symbol,
         timeframe="1h",
-        bars=_fresh_sample_bars(90),
+        bars=_fresh_sample_bars(120),
+    )
+    out_dir = Path(report_dir) if report_dir else cfg.processed_data_dir / "reports"
+    md_path, csv_path = generate_strategy_comparison_report(
+        symbol=symbol, comparison=comparison, output_dir=out_dir
     )
     return {
         "symbol": comparison["symbol"],
         "strategies_tested": comparison["strategies_tested"],
         "best_strategy": comparison["best_strategy"],
-        "rankings": comparison["rankings"],
+        "rankings": [
+            {k: v for k, v in r.items() if k != "equity_curve"}
+            for r in comparison["rankings"]
+        ],
+        "comparison_md": str(md_path),
+        "comparison_csv": str(csv_path),
     }
 
 
@@ -146,11 +160,13 @@ async def run_all_cmd(
     symbol: str = "NIFTY50",
     report_dir: str | Path | None = None,
     tavily_client: TavilyNewsClient | None = None,
+    interactive_approve: bool = False,
 ) -> dict[str, Any]:
-    """Run full research cycle and generate Daily Research Report Markdown."""
+    """Run full pipeline (Historical -> Strategy -> Release Gate) with graceful failure isolation."""
     rt = _build_runtime(cfg, tavily_client=tavily_client)
     core: SharedResearchCore = rt["core"]
     await core.initialize_db()
+    errors: list[str] = []
 
     tavily_items: list[dict[str, Any]] = []
     tavily_raw_file: str | None = None
@@ -160,35 +176,56 @@ async def run_all_cmd(
         tavily_raw_file = tavily_res["raw_file"]
     except TavilyNotConfiguredError:
         pass
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"tavily: {exc}")
 
     hist_stats: dict[str, Any] = {}
-    if cfg.lvtrade_db_path.is_file():
-        hist_stats = await rt["historical_agent"].ingest_lvtrade_history(cfg.lvtrade_db_path)
+    try:
+        if cfg.lvtrade_db_path.is_file():
+            hist_stats = await rt["historical_agent"].ingest_lvtrade_history(cfg.lvtrade_db_path)
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"historical: {exc}")
 
-    bars = _fresh_sample_bars(90)
-    strategy_comp = await rt["strategy_agent"].compare_strategies(
-        symbol=symbol, timeframe="1h", bars=bars
-    )
+    bars = _fresh_sample_bars(120)
+    out_dir = Path(report_dir) if report_dir else cfg.processed_data_dir / "reports"
+    strategy_comp: dict[str, Any] = {"best_strategy": None, "rankings": []}
+    comp_md_path: Path | None = None
+    comp_csv_path: Path | None = None
+    try:
+        strategy_comp = await rt["strategy_agent"].compare_all_strategies(
+            symbol=symbol, timeframe="1h", bars=bars
+        )
+        comp_md_path, comp_csv_path = generate_strategy_comparison_report(
+            symbol=symbol, comparison=strategy_comp, output_dir=out_dir
+        )
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"strategy: {exc}")
+
     summary = await rt["manager"].run_research_cycle(
         ResearchTaskRequest(symbol=symbol, timeframe="1h", bars=bars)
     )
+    gate_record = summary.release_gate
+    if interactive_approve and gate_record.data_quality_passed:
+        gate_record = await rt["gate"].prompt_cli_approval(gate_record.release_id)
 
-    out_dir = Path(report_dir) if report_dir else cfg.processed_data_dir / "reports"
     report_path = generate_daily_report(
         symbol=symbol,
         output_dir=out_dir,
         tavily_news=tavily_items,
         historical_stats=hist_stats or None,
         strategy_comparison=strategy_comp,
-        release_gate_records=[summary.release_gate.model_dump(mode="json")],
+        release_gate_records=[gate_record.model_dump(mode="json")],
     )
     return {
         "task_id": summary.task_id,
         "symbol": symbol,
         "best_strategy": strategy_comp["best_strategy"],
-        "gate_status": summary.release_gate.human_approval_status.value,
+        "gate_status": gate_record.human_approval_status.value,
         "tavily_raw_file": tavily_raw_file,
+        "comparison_md": str(comp_md_path) if comp_md_path else None,
+        "comparison_csv": str(comp_csv_path) if comp_csv_path else None,
         "report_path": str(report_path),
+        "errors": errors,
     }
 
 
@@ -228,6 +265,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_all = sub.add_parser("run-all", help="Run full research cycle and generate daily report")
     p_all.add_argument("--symbol", default="NIFTY50", help="Primary symbol")
+    p_all.add_argument("--approve", action="store_true", help="Prompt for Gate 2 CLI human approval")
 
     sub.add_parser("status", help="Show agent health status")
     return parser
@@ -247,7 +285,7 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
     elif args.command == "run-tavily":
         output = asyncio.run(run_tavily_cmd(cfg, query=args.query, symbol=args.symbol))
     elif args.command == "run-all":
-        output = asyncio.run(run_all_cmd(cfg, symbol=args.symbol))
+        output = asyncio.run(run_all_cmd(cfg, symbol=args.symbol, interactive_approve=args.approve))
     elif args.command == "status":
         output = status_cmd(cfg)
     else:
