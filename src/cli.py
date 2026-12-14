@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
 import json
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from src.agents.historical.agent import HistoricalDataAgent
 from src.agents.leaf_agents import NewsSentimentAgent
@@ -296,6 +298,60 @@ def status_cmd(cfg: Settings) -> dict[str, Any]:
     }
 
 
+def dashboard_cmd(cfg: Settings) -> dict[str, Any]:
+    """Return health dashboard metrics: last run, agents, today's API usage, DB sizes, next run."""
+    ist = ZoneInfo("Asia/Kolkata")
+    now_ist = datetime.now(ist)
+    today_str = now_ist.strftime("%Y-%m-%d")
+
+    state_path = cfg.processed_data_dir / "scheduler_state.json"
+    last_run: dict[str, Any] = {"last_run_at": None, "status": "never", "duration_seconds": 0.0}
+    if state_path.is_file():
+        try:
+            loaded = json.loads(state_path.read_text(encoding="utf-8"))
+            last_run = {
+                "last_run_at": loaded.get("last_run_at"),
+                "status": loaded.get("status", "unknown"),
+                "duration_seconds": loaded.get("duration_seconds", 0.0),
+            }
+        except Exception:  # noqa: BLE001
+            pass
+
+    costs_path = cfg.processed_data_dir / "api_costs.csv"
+    api_usage_today = {"tavily_calls": 0, "openai_tokens": 0, "estimated_cost": 0.0}
+    if costs_path.is_file():
+        with costs_path.open("r", encoding="utf-8", newline="") as fh:
+            for row in csv.DictReader(fh):
+                if row.get("date") == today_str:
+                    api_usage_today["tavily_calls"] += int(float(row.get("tavily_calls") or 0))
+                    api_usage_today["openai_tokens"] += int(float(row.get("openai_tokens") or 0))
+                    api_usage_today["estimated_cost"] = round(
+                        api_usage_today["estimated_cost"] + float(row.get("estimated_cost") or 0.0),
+                        6,
+                    )
+
+    db_sizes = {
+        "lvhub_sqlite_bytes": cfg.lvhub_db_path.stat().st_size if cfg.lvhub_db_path.is_file() else 0,
+        "lvtrade_sqlite_bytes": cfg.lvtrade_db_path.stat().st_size if cfg.lvtrade_db_path.is_file() else 0,
+        "postgres_configured": bool(cfg.database_url),
+    }
+
+    target = now_ist.replace(hour=16, minute=0, second=0, microsecond=0)
+    if target <= now_ist:
+        target = target + timedelta(days=1)
+    while target.weekday() >= 5:
+        target = target + timedelta(days=1)
+
+    stat_snapshot = status_cmd(cfg)
+    return {
+        "last_run": last_run,
+        "agents": stat_snapshot["agents"],
+        "api_usage_today": api_usage_today,
+        "database_sizes": db_sizes,
+        "next_scheduled_run_ist": target.isoformat(),
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser for python -m src.cli."""
     parser = argparse.ArgumentParser(prog="lvhub", description="LVHub Research CLI Runner")
@@ -316,6 +372,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_all.add_argument("--approve", action="store_true", help="Prompt for Gate 2 CLI human approval")
 
     sub.add_parser("status", help="Show agent health status")
+    sub.add_parser("dashboard", help="Show health dashboard, API usage, DB sizes, and next run")
     return parser
 
 
@@ -336,6 +393,8 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
         output = asyncio.run(run_all_cmd(cfg, symbol=args.symbol, interactive_approve=args.approve))
     elif args.command == "status":
         output = status_cmd(cfg)
+    elif args.command == "dashboard":
+        output = dashboard_cmd(cfg)
     else:
         parser.print_help()
         return 1
