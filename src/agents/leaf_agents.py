@@ -44,7 +44,7 @@ from src.schemas.multi_agent import (
 
 
 def _compute_group_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
-    """Compute win rate, average P&L, total P&L, and best/worst trade P&L."""
+    """Compute win rate, average P&L, drawdown, and best/worst trade P&L."""
     if not trades:
         return {
             "total_trades": 0,
@@ -53,18 +53,53 @@ def _compute_group_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
             "total_pnl": 0.0,
             "best_trade_pnl": 0.0,
             "worst_trade_pnl": 0.0,
+            "max_drawdown": 0.0,
+            "max_consecutive_losses": 0,
+            "profit_factor": 0.0,
         }
     pnls = [float(t["pnl"]) for t in trades]
-    wins = sum(1 for p in pnls if p > 0)
+    wins = [p for p in pnls if p > 0]
+    losses = [abs(p) for p in pnls if p < 0]
     total = len(pnls)
     total_pnl = sum(pnls)
+
+    # Cumulative equity curve drawdown & consecutive loss streak
+    cum = 0.0
+    peak = 0.0
+    max_dd = 0.0
+    streak = 0
+    max_streak = 0
+    for p in pnls:
+        cum += p
+        if cum > peak:
+            peak = cum
+        dd = peak - cum
+        if dd > max_dd:
+            max_dd = dd
+        if p < 0:
+            streak += 1
+            if streak > max_streak:
+                max_streak = streak
+        else:
+            streak = 0
+
+    if losses:
+        profit_factor = sum(wins) / sum(losses)
+    elif wins:
+        profit_factor = 99.0
+    else:
+        profit_factor = 0.0
+
     return {
         "total_trades": total,
-        "win_rate": round(wins / total, 4),
+        "win_rate": round(len(wins) / total, 4),
         "avg_pnl": round(total_pnl / total, 4),
         "total_pnl": round(total_pnl, 4),
         "best_trade_pnl": round(max(pnls), 4),
         "worst_trade_pnl": round(min(pnls), 4),
+        "max_drawdown": round(max_dd, 4),
+        "max_consecutive_losses": max_streak,
+        "profit_factor": round(profit_factor, 4),
     }
 
 
@@ -228,6 +263,7 @@ class HistoricalDataAgent(BaseAgent):
                             d.get("strategy_id")
                             or d.get("strategy")
                             or d.get("strategy_name")
+                            or d.get("mode")
                             or "default"
                         ),
                         "pnl": float(pnl_val),
@@ -238,6 +274,37 @@ class HistoricalDataAgent(BaseAgent):
             return normalized
         finally:
             conn.close()
+
+    @staticmethod
+    def _read_lvtrade_daily_summary_sync(db_path: Path) -> list[dict[str, Any]]:
+        """Read daily_summary rows from LVTrade SQLite DB in read-only mode."""
+        if not db_path.is_file():
+            return []
+        uri = f"file:{db_path.resolve()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            tables = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if "daily_summary" not in tables:
+                return []
+            rows = conn.execute("SELECT * FROM daily_summary ORDER BY date DESC").fetchall()
+            return [{k: row[k] for k in row.keys()} for row in rows]
+        finally:
+            conn.close()
+
+    async def fetch_lvtrade_daily_summary(
+        self, db_path: str | Path | None = None
+    ) -> list[dict[str, Any]]:
+        """Fetch daily_summary rows from LVTrade's SQLite database in read-only mode."""
+        resolved = Path(db_path) if db_path is not None else self.lvtrade_db_path
+        if resolved is None:
+            raise ValueError("lvtrade_db_path is not configured.")
+        return await asyncio.to_thread(self._read_lvtrade_daily_summary_sync, resolved)
 
     async def fetch_lvtrade_trades(
         self,
@@ -278,7 +345,10 @@ class HistoricalDataAgent(BaseAgent):
             raise ValueError("lvtrade_db_path is not configured.")
 
         trades = await self.fetch_lvtrade_trades(db_path=resolved, table_name=table_name)
+        daily_summary = await self.fetch_lvtrade_daily_summary(db_path=resolved)
         stats = self.compute_trade_stats(trades)
+        stats["daily_summary_count"] = len(daily_summary)
+        stats["daily_summary"] = daily_summary[:10]
 
         if self.shared_core.has_persistence:
             await self.shared_core.save_historical_stats(
