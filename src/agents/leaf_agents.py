@@ -280,7 +280,7 @@ class HistoricalDataAgent(BaseAgent):
         trades = await self.fetch_lvtrade_trades(db_path=resolved, table_name=table_name)
         stats = self.compute_trade_stats(trades)
 
-        if self.shared_core.db_path is not None:
+        if self.shared_core.has_persistence:
             await self.shared_core.save_historical_stats(
                 source_db=str(resolved),
                 strategy_id="all",
@@ -350,7 +350,7 @@ class StrategyTestingAgent(BaseAgent):
                     correlation_id=correlation_id,
                 )
             )
-            if self.shared_core is not None and self.shared_core.db_path is not None:
+            if self.shared_core is not None and self.shared_core.has_persistence:
                 await self.shared_core.save_backtest_result(result)
             return result
 
@@ -387,7 +387,7 @@ class StrategyTestingAgent(BaseAgent):
                 )
             )
             results.append(res)
-            if self.shared_core is not None and self.shared_core.db_path is not None:
+            if self.shared_core is not None and self.shared_core.has_persistence:
                 await self.shared_core.save_backtest_result(res)
 
         ranked = sorted(

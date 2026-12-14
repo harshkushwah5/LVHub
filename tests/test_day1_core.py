@@ -229,3 +229,60 @@ def test_release_gate_statistical_rules_and_cli_prompt() -> None:
     )
     assert approved.human_approval_status == ApprovalStatus.APPROVED
     assert approved.executable_by_lvtrade is True
+
+
+def test_shared_core_postgres_mode_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    executed_queries: list[str] = []
+
+    class _FakeConn:
+        async def execute(self, query: str, *args):
+            executed_queries.append(query.strip().split()[0].upper())
+            return "OK"
+
+        async def fetchval(self, query: str, *args):
+            executed_queries.append("INSERT_RETURNING")
+            return 42
+
+        async def fetch(self, query: str, *args):
+            return [
+                {
+                    "id": 42,
+                    "task_id": "t-pg",
+                    "correlation_id": "c-pg",
+                    "symbol": "BTCUSDT",
+                    "result_type": "trend",
+                    "payload_json": json.dumps({"direction": "bullish"}),
+                    "created_at": "2026-12-15T00:00:00+00:00",
+                }
+            ]
+
+        async def close(self) -> None:
+            return None
+
+    async def _fake_connect(**kwargs):
+        assert kwargs["host"] == "localhost"
+        assert kwargs["port"] == 5432
+        assert kwargs["database"] == "lvhub"
+        return _FakeConn()
+
+    monkeypatch.setattr("src.core.shared_core.asyncpg.connect", _fake_connect)
+
+    core = SharedResearchCore(
+        health_monitor=HealthMonitor(),
+        database_url="postgresql://postgres:secret@localhost:5432/lvhub",
+    )
+    assert core.uses_postgres is True
+    assert core.has_persistence is True
+
+    async def _run() -> None:
+        await core.initialize_db()
+        row_id = await core.save_research_result("t-pg", "c-pg", "BTCUSDT", "trend", {"direction": "bullish"})
+        assert row_id == 42
+        rows = await core.list_research_results(symbol="BTCUSDT")
+        assert len(rows) == 1
+        assert rows[0]["payload"]["direction"] == "bullish"
+
+    asyncio.run(_run())
+    assert "CREATE" in executed_queries
+    assert "INSERT_RETURNING" in executed_queries
+
