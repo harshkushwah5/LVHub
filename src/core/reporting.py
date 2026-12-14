@@ -59,6 +59,7 @@ def render_daily_report_markdown(
     strategy_comparison: dict[str, Any] | None = None,
     release_gate_records: list[dict[str, Any]] | None = None,
     market_context: dict[str, Any] | None = None,
+    execution_feedback: dict[str, Any] | None = None,
 ) -> str:
     """Render a structured Markdown daily research report."""
     lines: list[str] = [
@@ -167,6 +168,32 @@ def render_daily_report_markdown(
     else:
         lines.append("- No market context available.")
 
+    lines.extend(["", "## 6. Execution Feedback"])
+    if execution_feedback:
+        metrics = execution_feedback.get("metrics") or execution_feedback
+        lines.extend(
+            [
+                f"- **Recommendations Made vs Executed**: {metrics.get('recommendations_made', 0)} / {metrics.get('recommendations_executed', 0)}",
+                f"- **Hit Rate**: {float(metrics.get('hit_rate', 0.0)):.1%} (30d rolling: {float(metrics.get('rolling_30d_hit_rate', 0.0)):.1%})",
+                f"- **P&L Attribution (LVHub)**: {float(metrics.get('lvhub_attributed_pnl', 0.0)):.2f}",
+                f"- **Average Slippage**: {float(metrics.get('avg_slippage_bps', 0.0)):.2f} bps (avg price diff={float(metrics.get('avg_slippage', 0.0)):.4f})",
+                f"- **Average Execution Latency**: {float(metrics.get('avg_latency_seconds', 0.0)):.2f}s",
+            ]
+        )
+        high_slip = metrics.get("high_slippage_symbols") or []
+        if high_slip:
+            lines.append(f"- **High Slippage Alert**: {', '.join(high_slip)}")
+        conf_changes = execution_feedback.get("strategy_confidences") or {}
+        if conf_changes:
+            lines.append("- **Confidence Score Updates**:")
+            for strat, info in conf_changes.items():
+                lines.append(
+                    f"  - `{strat}`: confidence={float(info.get('confidence', 0.7)):.2f} "
+                    f"(hit_rate={float(info.get('hit_rate', 0.0)):.1%}) — {info.get('notes', '')}"
+                )
+    else:
+        lines.append("- No execution feedback recorded yet.")
+
     lines.append("")
     return "\n".join(lines)
 
@@ -180,6 +207,7 @@ def generate_daily_report(
     strategy_comparison: dict[str, Any] | None = None,
     release_gate_records: list[dict[str, Any]] | None = None,
     market_context: dict[str, Any] | None = None,
+    execution_feedback: dict[str, Any] | None = None,
 ) -> Path:
     """Generate and save a Markdown daily research report to data/processed/reports/YYYY-MM-DD.md."""
     resolved_date = report_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -195,6 +223,7 @@ def generate_daily_report(
         strategy_comparison=strategy_comparison,
         release_gate_records=release_gate_records,
         market_context=market_context,
+        execution_feedback=execution_feedback,
     )
     out_path.write_text(content, encoding="utf-8")
     return out_path

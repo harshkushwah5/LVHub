@@ -25,6 +25,8 @@ from src.core.reporting import (
     load_lvtrade_fii_dii,
 )
 from src.data_ingestion.market_loader import generate_synthetic_ohlcv
+from src.feedback.ingester import FeedbackIngester
+from src.feedback.tracker import PerformanceTracker
 from src.gate.release_gate import ReleaseGate
 from src.integrations.openai_client import OpenAISummarizer
 from src.integrations.tavily_client import TavilyNewsClient, TavilyNotConfiguredError
@@ -252,6 +254,29 @@ async def run_all_cmd(
         for a in news_bundle.get("articles", [])
     ]
 
+    # 5. Passive Execution Feedback Loop
+    feedback_bundle: dict[str, Any] | None = None
+    try:
+        ingester = FeedbackIngester(core, lvtrade_db_path=cfg.lvtrade_db_path)
+        tracker = PerformanceTracker(core)
+        rec_seed = [
+            {
+                "recommendation_id": gate_record.recommendation.recommendation_id,
+                "symbol": symbol,
+                "strategy_name": strategy_comp.get("best_strategy") or gate_record.recommendation.strategy_name,
+                "recommended_entry": float(bars[-1].close),
+                "recommended_at": gate_record.created_at.isoformat(),
+            }
+        ]
+        reconciled = await ingester.ingest(rec_seed)
+        all_fb = await core.list_recommendation_feedback(limit=200) if core.has_persistence else reconciled
+        fb_metrics = tracker.compute_metrics(all_fb, total_recommendations=max(len(all_fb), 1))
+        strat_confs = await tracker.update_strategy_confidences(all_fb)
+        rt["strategy_agent"].apply_feedback_confidences(strategy_comp, strat_confs)
+        feedback_bundle = {"metrics": fb_metrics, "strategy_confidences": strat_confs}
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"feedback: {exc}")
+
     report_path = generate_daily_report(
         symbol=symbol,
         output_dir=out_dir,
@@ -260,6 +285,7 @@ async def run_all_cmd(
         strategy_comparison=strategy_comp,
         release_gate_records=[gate_record.model_dump(mode="json")],
         market_context=market_context,
+        execution_feedback=feedback_bundle,
     )
     cost_csv = cost_tracker.flush_daily()
     return {
