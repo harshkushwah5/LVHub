@@ -25,6 +25,7 @@ data/models/*
 .env.local
 *.pem
 *.key
+*.db
 
 # IDE & OS
 .vscode/
