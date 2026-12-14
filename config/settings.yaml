@@ -1,0 +1,37 @@
+app_name: lvtrade-research
+app_env: development
+app_version: 0.1.0
+log_level: INFO
+
+api_host: 0.0.0.0
+api_port: 8000
+
+data_dir: data
+raw_data_dir: data/raw
+processed_data_dir: data/processed
+models_dir: data/models
+lvhub_db_path: data/lvhub_research.db
+
+queue_backend: memory
+queue_serializer: json
+
+default_signal_ttl_seconds: 300
+max_position_fraction: 0.20
+kelly_fraction: 0.25
+risk_free_rate: 0.04
+confidence_level: 0.95
+
+min_sample_size: 20
+min_significance_p_value: 0.05
+
+tavily_base_url: https://api.tavily.com
+tavily_timeout_seconds: 10.0
+tavily_cache_ttl_seconds: 300
+tavily_max_results: 8
+
+openai_model: gpt-4o-mini
+openai_timeout_seconds: 20.0
+
+polling_interval_seconds: 60
+historical_agent_enabled: true
+strategy_agent_enabled: true

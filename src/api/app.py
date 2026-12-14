@@ -73,7 +73,11 @@ def create_app(
     )
     monitor = health_monitor or HealthMonitor()
     audit_analyzer = LogAuditAnalyzer()
-    shared_core = SharedResearchCore(health_monitor=monitor)
+    shared_core = SharedResearchCore(
+        health_monitor=monitor,
+        db_path=None if cfg.database_url else cfg.lvhub_db_path,
+        database_url=cfg.database_url,
+    )
     release_gate = ReleaseGate(event_bus=bus, health_monitor=monitor)
     research_manager = ResearchManager(
         health_monitor=monitor,

@@ -1,14 +1,21 @@
-"""Shared execution wrapper recording health heartbeats and audit entries."""
+"""Shared execution wrapper, abstract BaseAgent, and telemetry helpers."""
 
 from __future__ import annotations
 
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from src.monitoring.audit_analyzer import LogAuditAnalyzer
 from src.monitoring.health_monitor import HealthMonitor
-from src.schemas.multi_agent import AuditLogEntry, ComponentRole
+from src.schemas.multi_agent import (
+    AgentHealthStatus,
+    AuditLogEntry,
+    ComponentHealth,
+    ComponentRole,
+    ResearchTaskRequest,
+)
 
 T = TypeVar("T")
 
@@ -71,3 +78,46 @@ class TrackedComponent:
                 )
             )
             raise
+
+
+class BaseAgent(TrackedComponent, ABC):
+    """Abstract base class for all LVHub research agents."""
+
+    def __init__(
+        self,
+        name: str,
+        health_monitor: HealthMonitor,
+        audit_analyzer: LogAuditAnalyzer,
+        role: ComponentRole = ComponentRole.AGENT,
+    ) -> None:
+        super().__init__(name=name, role=role, health_monitor=health_monitor, audit_analyzer=audit_analyzer)
+
+    @abstractmethod
+    async def run(self, task: ResearchTaskRequest, correlation_id: str) -> Any:
+        """Execute the agent's primary research task and return a structured result."""
+
+    def health_check(self) -> ComponentHealth:
+        """Return the latest recorded health status for this agent."""
+        snapshot = self.health_monitor.snapshot()
+        for component in snapshot.components:
+            if component.name == self.name:
+                return component
+        return ComponentHealth(
+            name=self.name,
+            role=self.role,
+            status=AgentHealthStatus.HEALTHY,
+            details="initialized (no executions yet)",
+        )
+
+    def get_status(self) -> dict[str, Any]:
+        """Return a JSON-serializable runtime status summary for this agent."""
+        health = self.health_check()
+        return {
+            "name": health.name,
+            "role": health.role.value,
+            "status": health.status.value,
+            "latency_ms": health.latency_ms,
+            "error_count": health.error_count,
+            "last_heartbeat": health.last_heartbeat.isoformat(),
+            "details": health.details,
+        }

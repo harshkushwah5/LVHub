@@ -1,15 +1,81 @@
-"""Shared configuration management for LVTrade-Research."""
+"""Shared configuration management for LVTrade-Research (YAML + .env + environment variables)."""
 
 from __future__ import annotations
 
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
+def _parse_dotenv(dotenv_path: Path) -> dict[str, str]:
+    """Parse a .env file into a key-value dictionary without mutating os.environ."""
+    values: dict[str, str] = {}
+    if not dotenv_path.is_file():
+        return values
+    for raw_line in dotenv_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key:
+            values[key] = val
+    return values
+
+
+def _coerce_yaml_scalar(raw: str) -> Any:
+    """Convert a simple YAML scalar string to bool, int, float, or str."""
+    lower = raw.lower()
+    if lower in ("true", "yes"):
+        return True
+    if lower in ("false", "no"):
+        return False
+    if lower in ("null", "none", "~"):
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        pass
+    try:
+        return float(raw)
+    except ValueError:
+        pass
+    return raw.strip('"').strip("'")
+
+
+def _parse_yaml_file(yaml_path: Path) -> dict[str, Any]:
+    """Load flat or one-level nested YAML settings, using PyYAML if available."""
+    if not yaml_path.is_file():
+        return {}
+    text = yaml_path.read_text(encoding="utf-8")
+    try:
+        import yaml  # type: ignore[import-untyped]
+
+        loaded = yaml.safe_load(text)
+        return loaded if isinstance(loaded, dict) else {}
+    except ImportError:
+        pass
+
+    # Lightweight fallback parser for simple key: value YAML files
+    parsed: dict[str, Any] = {}
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#") or ":" not in stripped:
+            continue
+        key, val = stripped.split(":", 1)
+        key = key.strip()
+        val = val.strip()
+        if val:
+            parsed[key] = _coerce_yaml_scalar(val)
+    return parsed
+
+
 class Settings(BaseModel):
-    """Runtime settings loaded from environment variables with safe defaults."""
+    """Runtime settings loaded from YAML, .env, and environment variables."""
 
     app_name: str = Field(default="lvtrade-research")
     app_env: str = Field(default="development")
@@ -23,6 +89,10 @@ class Settings(BaseModel):
     raw_data_dir: Path = Field(default=Path("data/raw"))
     processed_data_dir: Path = Field(default=Path("data/processed"))
     models_dir: Path = Field(default=Path("data/models"))
+    lvhub_db_path: Path = Field(default=Path("data/lvhub_research.db"))
+    database_url: str = Field(default="")
+    lvtrade_db_path: Path = Field(default=Path("D:/harsh/Trade tool/data/trades.db"))
+    lvtrade_reports_dir: Path = Field(default=Path("D:/harsh/Trade tool/reports"))
 
     queue_backend: str = Field(default="memory")
     queue_serializer: str = Field(default="json")
@@ -37,6 +107,9 @@ class Settings(BaseModel):
     risk_free_rate: float = Field(default=0.04, ge=0.0, le=0.5)
     confidence_level: float = Field(default=0.95, gt=0.5, lt=0.999)
 
+    min_sample_size: int = Field(default=20, ge=1)
+    min_significance_p_value: float = Field(default=0.05, gt=0.0, le=1.0)
+
     bot_shared_api_key: str = Field(default="dev-shared-secret-change-me")
 
     tavily_api_key: str = Field(default="")
@@ -45,38 +118,43 @@ class Settings(BaseModel):
     tavily_cache_ttl_seconds: int = Field(default=300, ge=0)
     tavily_max_results: int = Field(default=8, ge=1, le=20)
 
+    openai_api_key: str = Field(default="")
+    openai_model: str = Field(default="gpt-4o-mini")
+    openai_timeout_seconds: float = Field(default=20.0, gt=0.0)
+
     @classmethod
-    def from_env(cls) -> "Settings":
-        """Build settings from environment variables."""
-        return cls(
-            app_name=os.getenv("APP_NAME", "lvtrade-research"),
-            app_env=os.getenv("APP_ENV", "development"),
-            app_version=os.getenv("APP_VERSION", "0.1.0"),
-            log_level=os.getenv("LOG_LEVEL", "INFO"),
-            api_host=os.getenv("API_HOST", "0.0.0.0"),
-            api_port=int(os.getenv("API_PORT", "8000")),
-            data_dir=Path(os.getenv("DATA_DIR", "data")),
-            raw_data_dir=Path(os.getenv("RAW_DATA_DIR", "data/raw")),
-            processed_data_dir=Path(os.getenv("PROCESSED_DATA_DIR", "data/processed")),
-            models_dir=Path(os.getenv("MODELS_DIR", "data/models")),
-            queue_backend=os.getenv("QUEUE_BACKEND", "memory"),
-            queue_serializer=os.getenv("QUEUE_SERIALIZER", "json"),
-            kafka_bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"),
-            kafka_topic_signals=os.getenv("KAFKA_TOPIC_SIGNALS", "research.signals.v1"),
-            kafka_topic_risk_alerts=os.getenv("KAFKA_TOPIC_RISK_ALERTS", "research.risk.alerts.v1"),
-            kafka_topic_market_events=os.getenv("KAFKA_TOPIC_MARKET_EVENTS", "bot.market.events.v1"),
-            default_signal_ttl_seconds=int(os.getenv("DEFAULT_SIGNAL_TTL_SECONDS", "300")),
-            max_position_fraction=float(os.getenv("MAX_POSITION_FRACTION", "0.20")),
-            kelly_fraction=float(os.getenv("KELLY_FRACTION", "0.25")),
-            risk_free_rate=float(os.getenv("RISK_FREE_RATE", "0.04")),
-            confidence_level=float(os.getenv("CONFIDENCE_LEVEL", "0.95")),
-            bot_shared_api_key=os.getenv("BOT_SHARED_API_KEY", "dev-shared-secret-change-me"),
-            tavily_api_key=os.getenv("TAVILY_API_KEY", ""),
-            tavily_base_url=os.getenv("TAVILY_BASE_URL", "https://api.tavily.com"),
-            tavily_timeout_seconds=float(os.getenv("TAVILY_TIMEOUT_SECONDS", "10.0")),
-            tavily_cache_ttl_seconds=int(os.getenv("TAVILY_CACHE_TTL_SECONDS", "300")),
-            tavily_max_results=int(os.getenv("TAVILY_MAX_RESULTS", "8")),
-        )
+    def from_env(
+        cls,
+        yaml_path: str | Path | None = None,
+        dotenv_path: str | Path | None = None,
+    ) -> "Settings":
+        """Build settings with precedence: os.environ > .env > YAML > field defaults."""
+        resolved_yaml = Path(yaml_path or os.getenv("LVHUB_CONFIG_FILE", "config/settings.yaml"))
+        resolved_dotenv = Path(dotenv_path or ".env")
+
+        merged: dict[str, Any] = {}
+
+        # 1. YAML defaults (lowest file precedence)
+        yaml_data = _parse_yaml_file(resolved_yaml)
+        for key, value in yaml_data.items():
+            norm_key = key.lower()
+            if norm_key in cls.model_fields:
+                merged[norm_key] = value
+
+        # 2. .env overrides YAML
+        dotenv_data = _parse_dotenv(resolved_dotenv)
+        for field_name in cls.model_fields:
+            env_key = field_name.upper()
+            if env_key in dotenv_data and dotenv_data[env_key] != "":
+                merged[field_name] = dotenv_data[env_key]
+
+        # 3. Process environment overrides .env and YAML
+        for field_name in cls.model_fields:
+            env_key = field_name.upper()
+            if env_key in os.environ:
+                merged[field_name] = os.environ[env_key]
+
+        return cls.model_validate(merged)
 
 
 @lru_cache(maxsize=1)

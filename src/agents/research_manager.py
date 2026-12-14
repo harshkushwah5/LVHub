@@ -74,7 +74,7 @@ class ResearchManager(TrackedComponent):
         self.market_trend_agent = MarketTrendAgent(health_monitor, audit_analyzer)
         self.news_sentiment_agent = NewsSentimentAgent(health_monitor, audit_analyzer, tavily_client=tavily_client)
         self.historical_data_agent = HistoricalDataAgent(health_monitor, audit_analyzer, shared_core)
-        self.strategy_testing_agent = StrategyTestingAgent(health_monitor, audit_analyzer)
+        self.strategy_testing_agent = StrategyTestingAgent(health_monitor, audit_analyzer, shared_core=shared_core)
         self.risk_agent = RiskAgent(health_monitor, audit_analyzer)
         self.trade_analysis_agent = TradeAnalysisAgent(health_monitor, audit_analyzer, shared_core)
 
