@@ -78,7 +78,13 @@ def create_app(
         db_path=None if cfg.database_url else cfg.lvhub_db_path,
         database_url=cfg.database_url,
     )
-    release_gate = ReleaseGate(event_bus=bus, health_monitor=monitor)
+    release_gate = ReleaseGate(
+        event_bus=bus,
+        health_monitor=monitor,
+        min_sample_size=cfg.min_sample_size,
+        max_p_value=cfg.min_significance_p_value,
+        audit_analyzer=audit_analyzer,
+    )
     research_manager = ResearchManager(
         health_monitor=monitor,
         audit_analyzer=audit_analyzer,

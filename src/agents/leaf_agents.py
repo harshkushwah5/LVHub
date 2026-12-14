@@ -13,7 +13,11 @@ from typing import Any
 from src.agents.base import BaseAgent
 from src.analytics.risk_sizing import analyze_risk_and_sizing
 from src.analytics.sentiment_analyzer import analyze_sentiment
-from src.analytics.strategy_tester import run_strategy_backtest
+from src.analytics.strategy_tester import (
+    SUPPORTED_STRATEGIES,
+    run_strategy_backtest,
+    run_walk_forward_validation,
+)
 from src.analytics.trade_miner import mine_trade_history
 from src.analytics.trend_analyzer import analyze_trend
 from src.core.shared_core import SharedResearchCore
@@ -485,6 +489,51 @@ class StrategyTestingAgent(BaseAgent):
             "results": ranked,
         }
 
+    async def compare_all_strategies(
+        self,
+        symbol: str,
+        timeframe: str,
+        bars: list[OHLCVBar],
+        strategies: tuple[str, ...] = SUPPORTED_STRATEGIES,
+        train_ratio: float = 0.60,
+        stop_loss_pct: float | None = 0.03,
+        correlation_id: str = "strategy-walk-forward",
+    ) -> dict[str, Any]:
+        """Run 60/40 walk-forward validation across EMA crossover, Donchian, and ATR trailing."""
+        evaluated: list[dict[str, Any]] = []
+        for strat in strategies:
+            wf = run_walk_forward_validation(
+                symbol=symbol,
+                timeframe=timeframe,
+                bars=bars,
+                strategy_type=strat,
+                train_ratio=train_ratio,
+                stop_loss_pct=stop_loss_pct,
+            )
+            evaluated.append(wf)
+            if self.shared_core is not None and self.shared_core.has_persistence:
+                test_res = BacktestResult.model_validate(wf["test"])
+                await self.shared_core.save_backtest_result(test_res)
+
+        ranked = sorted(
+            evaluated,
+            key=lambda r: (
+                not r["insufficient_sample"],
+                r["annualized_sharpe"],
+                r["profit_factor"],
+                r["total_return_pct"],
+            ),
+            reverse=True,
+        )
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "train_ratio": train_ratio,
+            "strategies_tested": len(ranked),
+            "best_strategy": ranked[0]["strategy_name"] if ranked else None,
+            "rankings": ranked,
+        }
+
     @staticmethod
     def load_lvtrade_backtest_results(path: str | Path) -> list[dict[str, Any]]:
         """Load and normalize existing LVTrade backtest harness results from JSON or CSV."""
@@ -504,14 +553,22 @@ class StrategyTestingAgent(BaseAgent):
 
         normalized: list[dict[str, Any]] = []
         for row in rows:
+            raw_win = row.get("win_rate")
+            if raw_win is None and row.get("win_pct") is not None:
+                raw_win = float(row["win_pct"]) / 100.0
             normalized.append(
                 {
                     "strategy_name": str(row.get("strategy_name") or row.get("strategy") or "lvtrade_strategy"),
                     "total_trades": int(float(row.get("total_trades") or row.get("trades") or 0)),
-                    "win_rate": float(row.get("win_rate") or 0.0),
+                    "win_rate": round(float(raw_win or 0.0), 4),
+                    "net_pnl": float(row.get("net_pnl") or 0.0),
+                    "expectancy": float(row.get("expectancy") or row.get("net_exp_rs") or 0.0),
+                    "profit_factor": float(row.get("profit_factor") or 0.0),
                     "total_return_pct": float(row.get("total_return_pct") or row.get("return_pct") or 0.0),
                     "annualized_sharpe": float(row.get("annualized_sharpe") or row.get("sharpe") or 0.0),
                     "max_drawdown_pct": float(row.get("max_drawdown_pct") or row.get("max_dd") or 0.0),
+                    "max_dd_rs": float(row.get("max_dd_rs") or 0.0),
+                    "robustness_flags": str(row.get("robustness_flags") or ""),
                 }
             )
         return normalized

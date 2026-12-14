@@ -8,10 +8,12 @@ from collections.abc import Callable
 from scipy import stats as scipy_stats
 
 from src.messaging.event_bus import InMemoryEventBus
+from src.monitoring.audit_analyzer import LogAuditAnalyzer
 from src.monitoring.health_monitor import HealthMonitor
 from src.schemas.contracts import InsightEnvelope, utc_now
 from src.schemas.multi_agent import (
     ApprovalStatus,
+    AuditLogEntry,
     ComponentRole,
     ReleaseDecisionRequest,
     ReleaseGateRecord,
@@ -30,26 +32,57 @@ class ReleaseGate:
         approved_topic: str = "research.approved.recommendations.v1",
         min_sample_size: int = 20,
         max_p_value: float = 0.05,
+        min_sharpe: float = 0.5,
+        min_profit_factor: float = 1.0,
+        audit_analyzer: LogAuditAnalyzer | None = None,
     ) -> None:
         self.event_bus = event_bus
         self.health_monitor = health_monitor
         self.approved_topic = approved_topic
         self.min_sample_size = min_sample_size
         self.max_p_value = max_p_value
+        self.min_sharpe = min_sharpe
+        self.min_profit_factor = min_profit_factor
+        self.audit_analyzer = audit_analyzer
         self._records: OrderedDict[str, ReleaseGateRecord] = OrderedDict()
+
+    def _audit(self, correlation_id: str, action: str, summary: str, success: bool) -> None:
+        if self.audit_analyzer is None:
+            return
+        self.audit_analyzer.record(
+            AuditLogEntry(
+                correlation_id=correlation_id,
+                actor="ReleaseGate",
+                action=action,
+                data_sources_used=("shared_core.quality_status", "strategy_testing"),
+                decision_summary=summary,
+                duration_ms=1.0,
+                success=success,
+            )
+        )
 
     def evaluate_statistical_quality(
         self,
         sample_size: int | None = None,
         win_rate: float | None = None,
         returns: list[float] | None = None,
+        sharpe: float | None = None,
+        profit_factor: float | None = None,
     ) -> tuple[bool, list[str]]:
-        """Check minimum sample size and statistical significance (binomial or t-test)."""
+        """Check minimum sample size, Sharpe, profit factor, and statistical significance."""
         reasons: list[str] = []
 
         if sample_size is not None and sample_size < self.min_sample_size:
             reasons.append(
                 f"Sample size {sample_size} is below minimum required {self.min_sample_size}."
+            )
+        if sharpe is not None and sharpe <= self.min_sharpe:
+            reasons.append(
+                f"Sharpe ratio {sharpe:.2f} did not exceed minimum {self.min_sharpe:.2f}."
+            )
+        if profit_factor is not None and profit_factor <= self.min_profit_factor:
+            reasons.append(
+                f"Profit factor {profit_factor:.2f} did not exceed minimum {self.min_profit_factor:.2f}."
             )
 
         if returns is not None and len(returns) >= 2:
@@ -76,12 +109,16 @@ class ReleaseGate:
         sample_size: int | None = None,
         win_rate: float | None = None,
         returns: list[float] | None = None,
+        sharpe: float | None = None,
+        profit_factor: float | None = None,
     ) -> ReleaseGateRecord:
-        """Gate 1 check: block and drop to research-only if Data Quality or significance fails; else await Human Approval."""
+        """Gate 1 check: block and drop to research-only if Data Quality or strategy thresholds fail."""
         stats_ok, stats_reasons = self.evaluate_statistical_quality(
             sample_size=sample_size,
             win_rate=win_rate,
             returns=returns,
+            sharpe=sharpe,
+            profit_factor=profit_factor,
         )
         gate1_passed = quality_status.passed and stats_ok
         all_reasons = [*quality_status.blocking_reasons, *stats_reasons]
@@ -102,6 +139,12 @@ class ReleaseGate:
                 ok=True,
                 details="Gate 1 blocked: dropped to research-only",
             )
+            self._audit(
+                recommendation.recommendation_id,
+                "release_gate_submit",
+                f"Gate 1 BLOCKED {recommendation.symbol} ({recommendation.strategy_name}): {'; '.join(all_reasons)}",
+                success=False,
+            )
         else:
             record = ReleaseGateRecord(
                 recommendation=recommendation,
@@ -117,6 +160,12 @@ class ReleaseGate:
                 latency_ms=1.0,
                 ok=True,
                 details="Gate 1 passed: awaiting human approval",
+            )
+            self._audit(
+                recommendation.recommendation_id,
+                "release_gate_submit",
+                f"Gate 1 PASSED {recommendation.symbol} ({recommendation.strategy_name}): pending human approval",
+                success=True,
             )
 
         self._records[record.release_id] = record
@@ -150,6 +199,12 @@ class ReleaseGate:
                 self.approved_topic,
                 InsightEnvelope(payload=updated.recommendation),
             )
+            self._audit(
+                release_id,
+                "release_gate_review",
+                f"Gate 2 APPROVED by {decision.reviewer}: {updated.recommendation.symbol}",
+                success=True,
+            )
             return updated
 
         updated = record.model_copy(
@@ -162,6 +217,12 @@ class ReleaseGate:
             }
         )
         self._records[release_id] = updated
+        self._audit(
+            release_id,
+            "release_gate_review",
+            f"Gate 2 REJECTED by {decision.reviewer}: {updated.recommendation.symbol}",
+            success=True,
+        )
         return updated
 
     async def prompt_cli_approval(
