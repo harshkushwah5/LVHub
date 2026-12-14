@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import re
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -119,3 +122,30 @@ class TavilyNewsClient:
             self._cache[cache_key] = (now_mono, list(items))
 
         return items
+
+    async def search_and_save_raw(
+        self,
+        query: str,
+        symbol: str = "NIFTY50",
+        raw_dir: str | Path = Path("data/raw"),
+        max_results: int = 3,
+    ) -> tuple[list[NewsItem], Path]:
+        """Run Tavily search and persist raw normalized results to data/raw/ as JSON."""
+        items = await self.fetch_news(
+            symbol=symbol,
+            query=query,
+            max_results=max_results,
+        )
+        out_dir = Path(raw_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        slug = re.sub(r"[^a-z0-9]+", "_", query.lower()).strip("_")[:40] or "search"
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        out_path = out_dir / f"tavily_{slug}_{stamp}.json"
+        payload = {
+            "query": query,
+            "symbol": symbol,
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "results": [item.model_dump(mode="json") for item in items[:max_results]],
+        }
+        out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return items[:max_results], out_path

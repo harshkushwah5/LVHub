@@ -1,0 +1,262 @@
+"""Command-line entry point for running LVHub agents, Tavily checks, and daily reports."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from collections.abc import Sequence
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from src.agents.historical.agent import HistoricalDataAgent
+from src.agents.strategy.agent import StrategyTestingAgent
+from src.core.config import Settings, get_settings
+from src.core.database import SharedResearchCore
+from src.core.logging import configure_logging
+from src.core.reporting import generate_daily_report
+from src.data_ingestion.market_loader import generate_synthetic_ohlcv
+from src.gate.release_gate import ReleaseGate
+from src.integrations.tavily_client import TavilyNewsClient, TavilyNotConfiguredError
+from src.manager.manager import ResearchManager
+from src.messaging.event_bus import InMemoryEventBus
+from src.monitoring.audit_analyzer import LogAuditAnalyzer
+from src.monitoring.health_monitor import HealthMonitor
+from src.schemas.multi_agent import ResearchTaskRequest
+
+
+def _fresh_sample_bars(n_bars: int = 90) -> list:
+    """Generate fresh sample OHLCV bars anchored to the current UTC timestamp."""
+    bars = generate_synthetic_ohlcv(n_bars=n_bars, drift=0.003, volatility=0.01, seed=42)
+    now = datetime.now(timezone.utc)
+    offset = now - bars[-1].timestamp
+    for bar in bars:
+        bar.timestamp = bar.timestamp + offset - timedelta(seconds=30)
+    return bars
+
+
+def _build_runtime(
+    cfg: Settings,
+    tavily_client: TavilyNewsClient | None = None,
+) -> dict[str, Any]:
+    monitor = HealthMonitor()
+    audit = LogAuditAnalyzer()
+    bus = InMemoryEventBus()
+    core = SharedResearchCore(
+        health_monitor=monitor,
+        db_path=None if cfg.database_url else cfg.lvhub_db_path,
+        database_url=cfg.database_url,
+    )
+    tavily = tavily_client or TavilyNewsClient(
+        api_key=cfg.tavily_api_key,
+        base_url=cfg.tavily_base_url,
+        timeout_seconds=cfg.tavily_timeout_seconds,
+        cache_ttl_seconds=cfg.tavily_cache_ttl_seconds,
+    )
+    gate = ReleaseGate(
+        event_bus=bus,
+        health_monitor=monitor,
+        min_sample_size=cfg.min_sample_size,
+        max_p_value=cfg.min_significance_p_value,
+    )
+    manager = ResearchManager(
+        health_monitor=monitor,
+        audit_analyzer=audit,
+        shared_core=core,
+        release_gate=gate,
+        event_bus=bus,
+        tavily_client=tavily,
+    )
+    historical_agent = HistoricalDataAgent(
+        monitor, audit, core, lvtrade_db_path=cfg.lvtrade_db_path
+    )
+    strategy_agent = StrategyTestingAgent(monitor, audit, shared_core=core)
+    return {
+        "monitor": monitor,
+        "audit": audit,
+        "core": core,
+        "tavily": tavily,
+        "gate": gate,
+        "manager": manager,
+        "historical_agent": historical_agent,
+        "strategy_agent": strategy_agent,
+    }
+
+
+async def run_historical_cmd(cfg: Settings, db_path: str | None = None) -> dict[str, Any]:
+    """Run HistoricalDataAgent once against LVTrade's read-only DB (or sample bars)."""
+    rt = _build_runtime(cfg)
+    core: SharedResearchCore = rt["core"]
+    await core.initialize_db()
+    agent: HistoricalDataAgent = rt["historical_agent"]
+    target_db = Path(db_path) if db_path else cfg.lvtrade_db_path
+    if target_db.is_file():
+        return await agent.ingest_lvtrade_history(db_path=target_db)
+    task = ResearchTaskRequest(symbol="NIFTY50", timeframe="1h", bars=_fresh_sample_bars(60))
+    return await agent.run(task, "cli-historical")
+
+
+async def run_strategy_cmd(cfg: Settings, symbol: str = "NIFTY50") -> dict[str, Any]:
+    """Run StrategyTestingAgent comparison once on historical/sample OHLCV bars."""
+    rt = _build_runtime(cfg)
+    core: SharedResearchCore = rt["core"]
+    await core.initialize_db()
+    agent: StrategyTestingAgent = rt["strategy_agent"]
+    comparison = await agent.compare_strategies(
+        symbol=symbol,
+        timeframe="1h",
+        bars=_fresh_sample_bars(90),
+    )
+    return {
+        "symbol": comparison["symbol"],
+        "strategies_tested": comparison["strategies_tested"],
+        "best_strategy": comparison["best_strategy"],
+        "rankings": comparison["rankings"],
+    }
+
+
+async def run_tavily_cmd(
+    cfg: Settings,
+    query: str = "NIFTY 50 market trend today",
+    symbol: str = "NIFTY50",
+    tavily_client: TavilyNewsClient | None = None,
+) -> dict[str, Any]:
+    """Run Tavily search, save raw JSON to data/raw/, and return top 3 results."""
+    rt = _build_runtime(cfg, tavily_client=tavily_client)
+    tavily: TavilyNewsClient = rt["tavily"]
+    items, raw_path = await tavily.search_and_save_raw(
+        query=query,
+        symbol=symbol,
+        raw_dir=cfg.raw_data_dir,
+        max_results=3,
+    )
+    return {
+        "query": query,
+        "raw_file": str(raw_path),
+        "results": [
+            {"title": item.title, "source": item.source, "summary": item.body[:240]}
+            for item in items[:3]
+        ],
+    }
+
+
+async def run_all_cmd(
+    cfg: Settings,
+    symbol: str = "NIFTY50",
+    report_dir: str | Path | None = None,
+    tavily_client: TavilyNewsClient | None = None,
+) -> dict[str, Any]:
+    """Run full research cycle and generate Daily Research Report Markdown."""
+    rt = _build_runtime(cfg, tavily_client=tavily_client)
+    core: SharedResearchCore = rt["core"]
+    await core.initialize_db()
+
+    tavily_items: list[dict[str, Any]] = []
+    tavily_raw_file: str | None = None
+    try:
+        tavily_res = await run_tavily_cmd(cfg, symbol=symbol, tavily_client=rt["tavily"])
+        tavily_items = tavily_res["results"]
+        tavily_raw_file = tavily_res["raw_file"]
+    except TavilyNotConfiguredError:
+        pass
+
+    hist_stats: dict[str, Any] = {}
+    if cfg.lvtrade_db_path.is_file():
+        hist_stats = await rt["historical_agent"].ingest_lvtrade_history(cfg.lvtrade_db_path)
+
+    bars = _fresh_sample_bars(90)
+    strategy_comp = await rt["strategy_agent"].compare_strategies(
+        symbol=symbol, timeframe="1h", bars=bars
+    )
+    summary = await rt["manager"].run_research_cycle(
+        ResearchTaskRequest(symbol=symbol, timeframe="1h", bars=bars)
+    )
+
+    out_dir = Path(report_dir) if report_dir else cfg.processed_data_dir / "reports"
+    report_path = generate_daily_report(
+        symbol=symbol,
+        output_dir=out_dir,
+        tavily_news=tavily_items,
+        historical_stats=hist_stats or None,
+        strategy_comparison=strategy_comp,
+        release_gate_records=[summary.release_gate.model_dump(mode="json")],
+    )
+    return {
+        "task_id": summary.task_id,
+        "symbol": symbol,
+        "best_strategy": strategy_comp["best_strategy"],
+        "gate_status": summary.release_gate.human_approval_status.value,
+        "tavily_raw_file": tavily_raw_file,
+        "report_path": str(report_path),
+    }
+
+
+def status_cmd(cfg: Settings) -> dict[str, Any]:
+    """Return health status of all LVHub agents."""
+    rt = _build_runtime(cfg)
+    manager: ResearchManager = rt["manager"]
+    agents = [
+        manager.historical_data_agent.get_status(),
+        manager.strategy_testing_agent.get_status(),
+        manager.market_trend_agent.get_status(),
+        manager.news_sentiment_agent.get_status(),
+        manager.risk_agent.get_status(),
+        manager.trade_analysis_agent.get_status(),
+    ]
+    return {
+        "overall_status": rt["monitor"].snapshot().overall_status.value,
+        "persistence": "postgresql" if rt["core"].uses_postgres else "sqlite",
+        "agents": agents,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build CLI argument parser for python -m src.cli."""
+    parser = argparse.ArgumentParser(prog="lvhub", description="LVHub Research CLI Runner")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_hist = sub.add_parser("run-historical", help="Run Historical Data Agent once")
+    p_hist.add_argument("--db-path", default=None, help="Optional override path to LVTrade SQLite DB")
+
+    p_strat = sub.add_parser("run-strategy", help="Run Strategy Testing Agent once")
+    p_strat.add_argument("--symbol", default="NIFTY50", help="Symbol to backtest")
+
+    p_tav = sub.add_parser("run-tavily", help="Run Tavily search and save raw results")
+    p_tav.add_argument("--query", default="NIFTY 50 market trend today", help="Search query")
+    p_tav.add_argument("--symbol", default="NIFTY50", help="Symbol tag")
+
+    p_all = sub.add_parser("run-all", help="Run full research cycle and generate daily report")
+    p_all.add_argument("--symbol", default="NIFTY50", help="Primary symbol")
+
+    sub.add_parser("status", help="Show agent health status")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None, settings: Settings | None = None) -> int:
+    """CLI entry point."""
+    cfg = settings or get_settings()
+    configure_logging(level=cfg.log_level)
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.command == "run-historical":
+        output = asyncio.run(run_historical_cmd(cfg, db_path=args.db_path))
+    elif args.command == "run-strategy":
+        output = asyncio.run(run_strategy_cmd(cfg, symbol=args.symbol))
+    elif args.command == "run-tavily":
+        output = asyncio.run(run_tavily_cmd(cfg, query=args.query, symbol=args.symbol))
+    elif args.command == "run-all":
+        output = asyncio.run(run_all_cmd(cfg, symbol=args.symbol))
+    elif args.command == "status":
+        output = status_cmd(cfg)
+    else:
+        parser.print_help()
+        return 1
+
+    print(json.dumps(output, indent=2, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
