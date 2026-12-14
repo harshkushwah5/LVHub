@@ -1,8 +1,11 @@
-"""Release Gate enforcing Data Quality + Human Approval before LVTrade delivery."""
+"""Release Gate enforcing Data Quality, Statistical Significance, and Human Approval before LVTrade delivery."""
 
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Callable
+
+from scipy import stats as scipy_stats
 
 from src.messaging.event_bus import InMemoryEventBus
 from src.monitoring.health_monitor import HealthMonitor
@@ -25,23 +28,69 @@ class ReleaseGate:
         event_bus: InMemoryEventBus,
         health_monitor: HealthMonitor,
         approved_topic: str = "research.approved.recommendations.v1",
+        min_sample_size: int = 20,
+        max_p_value: float = 0.05,
     ) -> None:
         self.event_bus = event_bus
         self.health_monitor = health_monitor
         self.approved_topic = approved_topic
+        self.min_sample_size = min_sample_size
+        self.max_p_value = max_p_value
         self._records: OrderedDict[str, ReleaseGateRecord] = OrderedDict()
+
+    def evaluate_statistical_quality(
+        self,
+        sample_size: int | None = None,
+        win_rate: float | None = None,
+        returns: list[float] | None = None,
+    ) -> tuple[bool, list[str]]:
+        """Check minimum sample size and statistical significance (binomial or t-test)."""
+        reasons: list[str] = []
+
+        if sample_size is not None and sample_size < self.min_sample_size:
+            reasons.append(
+                f"Sample size {sample_size} is below minimum required {self.min_sample_size}."
+            )
+
+        if returns is not None and len(returns) >= 2:
+            _, p_val = scipy_stats.ttest_1samp(returns, popmean=0.0, alternative="greater")
+            p_value = float(p_val)
+            if p_value > self.max_p_value:
+                reasons.append(
+                    f"Return mean is not statistically significant (p={p_value:.4f} > {self.max_p_value})."
+                )
+        elif sample_size is not None and sample_size > 0 and win_rate is not None:
+            wins = max(0, min(sample_size, round(win_rate * sample_size)))
+            test_res = scipy_stats.binomtest(wins, n=sample_size, p=0.5, alternative="greater")
+            if float(test_res.pvalue) > self.max_p_value:
+                reasons.append(
+                    f"Win rate {win_rate:.1%} is not statistically significant (p={test_res.pvalue:.4f} > {self.max_p_value})."
+                )
+
+        return len(reasons) == 0, reasons
 
     def submit(
         self,
         recommendation: TestedRecommendation,
         quality_status: SharedCoreQualityStatus,
+        sample_size: int | None = None,
+        win_rate: float | None = None,
+        returns: list[float] | None = None,
     ) -> ReleaseGateRecord:
-        """Gate 1 check: block and drop to research-only if Data Quality fails; else await Human Approval."""
-        if not quality_status.passed:
+        """Gate 1 check: block and drop to research-only if Data Quality or significance fails; else await Human Approval."""
+        stats_ok, stats_reasons = self.evaluate_statistical_quality(
+            sample_size=sample_size,
+            win_rate=win_rate,
+            returns=returns,
+        )
+        gate1_passed = quality_status.passed and stats_ok
+        all_reasons = [*quality_status.blocking_reasons, *stats_reasons]
+
+        if not gate1_passed:
             record = ReleaseGateRecord(
                 recommendation=recommendation,
                 data_quality_passed=False,
-                data_quality_reasons=list(quality_status.blocking_reasons),
+                data_quality_reasons=all_reasons,
                 human_approval_status=ApprovalStatus.BLOCKED_DATA_QUALITY,
                 research_only_fallback=True,
                 executable_by_lvtrade=False,
@@ -78,7 +127,7 @@ class ReleaseGate:
         release_id: str,
         decision: ReleaseDecisionRequest,
     ) -> ReleaseGateRecord:
-        """Gate 2 check: process human approval/rejection from the User Portal."""
+        """Gate 2 check: process human approval/rejection from the User Portal or CLI."""
         record = self._records.get(release_id)
         if record is None:
             raise KeyError(f"Release record not found: {release_id}")
@@ -114,6 +163,41 @@ class ReleaseGate:
         )
         self._records[release_id] = updated
         return updated
+
+    async def prompt_cli_approval(
+        self,
+        release_id: str,
+        reviewer: str = "cli_operator",
+        input_fn: Callable[[str], str] = input,
+    ) -> ReleaseGateRecord:
+        """Interactive CLI placeholder for Gate 2 human approval."""
+        record = self._records.get(release_id)
+        if record is None:
+            raise KeyError(f"Release record not found: {release_id}")
+        if not record.data_quality_passed:
+            raise ValueError("Cannot approve recommendation blocked by Gate 1 (Data Quality failure).")
+
+        rec = record.recommendation
+        prompt = (
+            f"\n[ReleaseGate CLI Approval]\n"
+            f"  Release ID : {release_id}\n"
+            f"  Symbol     : {rec.symbol}\n"
+            f"  Action     : {rec.action.value}\n"
+            f"  Strategy   : {rec.strategy_name}\n"
+            f"  Confidence : {rec.confidence:.2f}\n"
+            f"  Size Frac  : {rec.recommended_position_fraction:.2%}\n"
+            f"Approve for LVTrade? [approve/reject]: "
+        )
+        raw = input_fn(prompt).strip().lower()
+        decision = "approve" if raw in ("a", "y", "yes", "approve") else "reject"
+        return await self.review(
+            release_id=release_id,
+            decision=ReleaseDecisionRequest(
+                decision=decision,
+                reviewer=reviewer,
+                comment=f"CLI decision: {raw or decision}",
+            ),
+        )
 
     def list_records(self, status_filter: ApprovalStatus | None = None) -> list[ReleaseGateRecord]:
         """List all release gate records (most recent first)."""

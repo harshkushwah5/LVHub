@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import csv
+import json
+import sqlite3
+from collections import defaultdict
+from pathlib import Path
 from typing import Any
 
-from src.agents.base import TrackedComponent
+from src.agents.base import BaseAgent
 from src.analytics.risk_sizing import analyze_risk_and_sizing
 from src.analytics.sentiment_analyzer import analyze_sentiment
 from src.analytics.strategy_tester import run_strategy_backtest
@@ -19,6 +25,7 @@ from src.preprocessing.cleaning import clean_ohlcv_dataframe
 from src.preprocessing.features import bars_to_dataframe, compute_technical_features
 from src.schemas.contracts import (
     NewsItem,
+    OHLCVBar,
     RiskSizingRecommendation,
     RiskSizingRequest,
     SentimentInsight,
@@ -32,18 +39,43 @@ from src.schemas.contracts import (
 from src.schemas.multi_agent import (
     BacktestRequest,
     BacktestResult,
-    ComponentRole,
     ResearchTaskRequest,
 )
 
 
-class MarketTrendAgent(TrackedComponent):
+def _compute_group_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute win rate, average P&L, total P&L, and best/worst trade P&L."""
+    if not trades:
+        return {
+            "total_trades": 0,
+            "win_rate": 0.0,
+            "avg_pnl": 0.0,
+            "total_pnl": 0.0,
+            "best_trade_pnl": 0.0,
+            "worst_trade_pnl": 0.0,
+        }
+    pnls = [float(t["pnl"]) for t in trades]
+    wins = sum(1 for p in pnls if p > 0)
+    total = len(pnls)
+    total_pnl = sum(pnls)
+    return {
+        "total_trades": total,
+        "win_rate": round(wins / total, 4),
+        "avg_pnl": round(total_pnl / total, 4),
+        "total_pnl": round(total_pnl, 4),
+        "best_trade_pnl": round(max(pnls), 4),
+        "worst_trade_pnl": round(min(pnls), 4),
+    }
+
+
+class MarketTrendAgent(BaseAgent):
     """Market Intelligence group: analyzes market trends and key indicators."""
 
     def __init__(self, health_monitor: HealthMonitor, audit_analyzer: LogAuditAnalyzer) -> None:
-        super().__init__("MarketTrendAgent", ComponentRole.AGENT, health_monitor, audit_analyzer)
+        super().__init__("MarketTrendAgent", health_monitor, audit_analyzer)
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> TrendSignal:
+        """Analyze market trend and regime from OHLCV bars."""
         async def _work() -> TrendSignal:
             return analyze_trend(
                 TrendRequest(
@@ -63,7 +95,7 @@ class MarketTrendAgent(TrackedComponent):
         )
 
 
-class NewsSentimentAgent(TrackedComponent):
+class NewsSentimentAgent(BaseAgent):
     """Market Intelligence group: processes news and analyzes market sentiment."""
 
     def __init__(
@@ -72,10 +104,11 @@ class NewsSentimentAgent(TrackedComponent):
         audit_analyzer: LogAuditAnalyzer,
         tavily_client: TavilyNewsClient | None = None,
     ) -> None:
-        super().__init__("NewsSentimentAgent", ComponentRole.AGENT, health_monitor, audit_analyzer)
+        super().__init__("NewsSentimentAgent", health_monitor, audit_analyzer)
         self.tavily_client = tavily_client
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> dict[str, Any]:
+        """Aggregate news/social items (and optional live Tavily search) and score sentiment."""
         warnings: list[str] = []
         sources_used: list[str] = []
 
@@ -128,19 +161,141 @@ class NewsSentimentAgent(TrackedComponent):
         )
 
 
-class HistoricalDataAgent(TrackedComponent):
-    """Research & Testing group: curates historical data and publishes Shared Core quality status."""
+class HistoricalDataAgent(BaseAgent):
+    """Research & Testing group: curates historical data, mines LVTrade DB read-only, and publishes quality status."""
 
     def __init__(
         self,
         health_monitor: HealthMonitor,
         audit_analyzer: LogAuditAnalyzer,
         shared_core: SharedResearchCore,
+        lvtrade_db_path: str | Path | None = None,
     ) -> None:
-        super().__init__("HistoricalDataAgent", ComponentRole.AGENT, health_monitor, audit_analyzer)
+        super().__init__("HistoricalDataAgent", health_monitor, audit_analyzer)
         self.shared_core = shared_core
+        self.lvtrade_db_path = Path(lvtrade_db_path) if lvtrade_db_path is not None else None
+
+    @staticmethod
+    def _read_lvtrade_trades_sync(
+        db_path: Path, table_name: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Open LVTrade SQLite database in read-only mode and normalize trade rows."""
+        if not db_path.is_file():
+            raise FileNotFoundError(f"LVTrade database not found: {db_path}")
+
+        uri = f"file:{db_path.resolve()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            tables = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            ]
+            if not tables:
+                return []
+
+            target_table = table_name
+            if target_table is None:
+                for candidate in ("trades", "paper_trades", "shadow_trades", "swing_trades"):
+                    if candidate in tables:
+                        target_table = candidate
+                        break
+            if target_table is None:
+                for tbl in tables:
+                    cols = {
+                        c[1].lower()
+                        for c in conn.execute(f'PRAGMA table_info("{tbl}")').fetchall()
+                    }
+                    if cols & {"pnl", "net_pnl", "realized_pnl"}:
+                        target_table = tbl
+                        break
+            if target_table is None:
+                return []
+
+            rows = conn.execute(f'SELECT * FROM "{target_table}"').fetchall()
+            normalized: list[dict[str, Any]] = []
+            for row in rows:
+                d = {k.lower(): row[k] for k in row.keys()}
+                pnl_val = d.get("pnl", d.get("net_pnl", d.get("realized_pnl", 0.0)))
+                if pnl_val is None:
+                    continue
+                normalized.append(
+                    {
+                        "symbol": str(d.get("symbol") or d.get("ticker") or "UNKNOWN"),
+                        "strategy": str(
+                            d.get("strategy_id")
+                            or d.get("strategy")
+                            or d.get("strategy_name")
+                            or "default"
+                        ),
+                        "pnl": float(pnl_val),
+                        "entry_time": d.get("entry_time") or d.get("created_at"),
+                        "exit_time": d.get("exit_time") or d.get("closed_at"),
+                    }
+                )
+            return normalized
+        finally:
+            conn.close()
+
+    async def fetch_lvtrade_trades(
+        self,
+        db_path: str | Path | None = None,
+        table_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch historical trades from LVTrade's SQLite database in read-only mode."""
+        resolved = Path(db_path) if db_path is not None else self.lvtrade_db_path
+        if resolved is None:
+            raise ValueError("lvtrade_db_path is not configured.")
+        return await asyncio.to_thread(self._read_lvtrade_trades_sync, resolved, table_name)
+
+    @staticmethod
+    def compute_trade_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
+        """Compute overall and per-strategy statistics from normalized trade records."""
+        overall = _compute_group_stats(trades)
+        by_strategy_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for trade in trades:
+            by_strategy_groups[str(trade.get("strategy") or "default")].append(trade)
+
+        by_strategy = {
+            strat: _compute_group_stats(group)
+            for strat, group in sorted(by_strategy_groups.items())
+        }
+        return {
+            **overall,
+            "by_strategy": by_strategy,
+        }
+
+    async def ingest_lvtrade_history(
+        self,
+        db_path: str | Path | None = None,
+        table_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Fetch LVTrade trades read-only, compute stats, and store results in LVHub's database."""
+        resolved = Path(db_path) if db_path is not None else self.lvtrade_db_path
+        if resolved is None:
+            raise ValueError("lvtrade_db_path is not configured.")
+
+        trades = await self.fetch_lvtrade_trades(db_path=resolved, table_name=table_name)
+        stats = self.compute_trade_stats(trades)
+
+        if self.shared_core.db_path is not None:
+            await self.shared_core.save_historical_stats(
+                source_db=str(resolved),
+                strategy_id="all",
+                stats=stats,
+            )
+            for strat, strat_stats in stats["by_strategy"].items():
+                await self.shared_core.save_historical_stats(
+                    source_db=str(resolved),
+                    strategy_id=strat,
+                    stats=strat_stats,
+                )
+        return stats
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> dict[str, Any]:
+        """Clean OHLCV bars, compute features, publish quality status, and optionally mine LVTrade DB."""
         async def _work() -> dict[str, Any]:
             raw_df = bars_to_dataframe(task.bars)
             cleaned_df = clean_ohlcv_dataframe(raw_df)
@@ -151,13 +306,16 @@ class HistoricalDataAgent(TrackedComponent):
             )
             outliers_clipped = int(cleaned_df["outlier_clipped"].sum())
             latest = feat_df.iloc[-1]
-            return {
+            result: dict[str, Any] = {
                 "bars_count": len(cleaned_df),
                 "outliers_clipped": outliers_clipped,
                 "latest_close": round(float(latest["close"]), 6),
                 "atr_14": round(float(latest["atr_14"]), 6),
                 "quality_status": quality.model_dump(mode="json"),
             }
+            if self.lvtrade_db_path is not None and self.lvtrade_db_path.is_file():
+                result["lvtrade_history_stats"] = await self.ingest_lvtrade_history(self.lvtrade_db_path)
+            return result
 
         return await self.execute_tracked(
             correlation_id=correlation_id,
@@ -168,15 +326,22 @@ class HistoricalDataAgent(TrackedComponent):
         )
 
 
-class StrategyTestingAgent(TrackedComponent):
-    """Research & Testing group: backtests strategies and scores out-of-sample/walk-forward results."""
+class StrategyTestingAgent(BaseAgent):
+    """Research & Testing group: backtests strategies, compares variants, and reads LVTrade harness outputs."""
 
-    def __init__(self, health_monitor: HealthMonitor, audit_analyzer: LogAuditAnalyzer) -> None:
-        super().__init__("StrategyTestingAgent", ComponentRole.AGENT, health_monitor, audit_analyzer)
+    def __init__(
+        self,
+        health_monitor: HealthMonitor,
+        audit_analyzer: LogAuditAnalyzer,
+        shared_core: SharedResearchCore | None = None,
+    ) -> None:
+        super().__init__("StrategyTestingAgent", health_monitor, audit_analyzer)
+        self.shared_core = shared_core
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> BacktestResult:
+        """Backtest the default EMA/RSI strategy on task OHLCV bars and persist if DB configured."""
         async def _work() -> BacktestResult:
-            return run_strategy_backtest(
+            result = run_strategy_backtest(
                 BacktestRequest(
                     symbol=task.symbol,
                     timeframe=task.timeframe,
@@ -185,6 +350,9 @@ class StrategyTestingAgent(TrackedComponent):
                     correlation_id=correlation_id,
                 )
             )
+            if self.shared_core is not None and self.shared_core.db_path is not None:
+                await self.shared_core.save_backtest_result(result)
+            return result
 
         return await self.execute_tracked(
             correlation_id=correlation_id,
@@ -194,14 +362,99 @@ class StrategyTestingAgent(TrackedComponent):
             summary_fn=lambda b: f"strategy={b.strategy_name}, sharpe={b.annualized_sharpe}, passed={b.passed_validation}",
         )
 
+    async def compare_strategies(
+        self,
+        symbol: str,
+        timeframe: str,
+        bars: list[OHLCVBar],
+        param_grid: list[tuple[int, int]] | None = None,
+        stop_loss_pct: float | None = 0.03,
+        correlation_id: str = "strategy-compare",
+    ) -> dict[str, Any]:
+        """Run and rank multiple strategy parameterizations on historical OHLCV bars."""
+        grid = param_grid or [(5, 13), (8, 21), (12, 26)]
+        results: list[BacktestResult] = []
+        for fast_span, slow_span in grid:
+            res = run_strategy_backtest(
+                BacktestRequest(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    bars=bars,
+                    fast_span=fast_span,
+                    slow_span=slow_span,
+                    stop_loss_pct=stop_loss_pct,
+                    correlation_id=correlation_id,
+                )
+            )
+            results.append(res)
+            if self.shared_core is not None and self.shared_core.db_path is not None:
+                await self.shared_core.save_backtest_result(res)
 
-class RiskAgent(TrackedComponent):
+        ranked = sorted(
+            results,
+            key=lambda r: (r.passed_validation, r.annualized_sharpe, r.total_return_pct),
+            reverse=True,
+        )
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "strategies_tested": len(ranked),
+            "best_strategy": ranked[0].strategy_name if ranked else None,
+            "rankings": [
+                {
+                    "strategy_name": r.strategy_name,
+                    "annualized_sharpe": r.annualized_sharpe,
+                    "total_return_pct": r.total_return_pct,
+                    "win_rate": r.win_rate,
+                    "max_drawdown_pct": r.max_drawdown_pct,
+                    "total_trades": r.total_trades,
+                    "passed_validation": r.passed_validation,
+                }
+                for r in ranked
+            ],
+            "results": ranked,
+        }
+
+    @staticmethod
+    def load_lvtrade_backtest_results(path: str | Path) -> list[dict[str, Any]]:
+        """Load and normalize existing LVTrade backtest harness results from JSON or CSV."""
+        file_path = Path(path)
+        if not file_path.is_file():
+            raise FileNotFoundError(f"LVTrade backtest file not found: {file_path}")
+
+        suffix = file_path.suffix.lower()
+        if suffix == ".json":
+            raw = json.loads(file_path.read_text(encoding="utf-8"))
+            rows = raw if isinstance(raw, list) else raw.get("results", [raw])
+        elif suffix == ".csv":
+            with file_path.open("r", encoding="utf-8", newline="") as fh:
+                rows = list(csv.DictReader(fh))
+        else:
+            raise ValueError(f"Unsupported backtest result format: {suffix}")
+
+        normalized: list[dict[str, Any]] = []
+        for row in rows:
+            normalized.append(
+                {
+                    "strategy_name": str(row.get("strategy_name") or row.get("strategy") or "lvtrade_strategy"),
+                    "total_trades": int(float(row.get("total_trades") or row.get("trades") or 0)),
+                    "win_rate": float(row.get("win_rate") or 0.0),
+                    "total_return_pct": float(row.get("total_return_pct") or row.get("return_pct") or 0.0),
+                    "annualized_sharpe": float(row.get("annualized_sharpe") or row.get("sharpe") or 0.0),
+                    "max_drawdown_pct": float(row.get("max_drawdown_pct") or row.get("max_dd") or 0.0),
+                }
+            )
+        return normalized
+
+
+class RiskAgent(BaseAgent):
     """Risk & Trades group: assesses exposure, drawdown, and risk limits."""
 
     def __init__(self, health_monitor: HealthMonitor, audit_analyzer: LogAuditAnalyzer) -> None:
-        super().__init__("RiskAgent", ComponentRole.AGENT, health_monitor, audit_analyzer)
+        super().__init__("RiskAgent", health_monitor, audit_analyzer)
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> RiskSizingRecommendation:
+        """Compute VaR, drawdown risk, and fractional Kelly position sizing."""
         async def _work() -> RiskSizingRecommendation:
             df = bars_to_dataframe(task.bars)
             returns = df["close"].pct_change().dropna().tolist()
@@ -227,7 +480,7 @@ class RiskAgent(TrackedComponent):
         )
 
 
-class TradeAnalysisAgent(TrackedComponent):
+class TradeAnalysisAgent(BaseAgent):
     """Risk & Trades group: analyzes entries, exits, trade quality, and live LVTrade execution feedback."""
 
     def __init__(
@@ -236,10 +489,11 @@ class TradeAnalysisAgent(TrackedComponent):
         audit_analyzer: LogAuditAnalyzer,
         shared_core: SharedResearchCore,
     ) -> None:
-        super().__init__("TradeAnalysisAgent", ComponentRole.AGENT, health_monitor, audit_analyzer)
+        super().__init__("TradeAnalysisAgent", health_monitor, audit_analyzer)
         self.shared_core = shared_core
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> dict[str, Any]:
+        """Mine historical trade logs and merge live LVTrade execution feedback."""
         async def _work() -> dict[str, Any]:
             if not task.trades:
                 insight = StrategyMiningInsight(
