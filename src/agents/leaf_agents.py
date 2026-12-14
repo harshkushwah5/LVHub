@@ -616,6 +616,22 @@ class StrategyTestingAgent(BaseAgent):
         }
 
     @staticmethod
+    def apply_feedback_confidences(
+        comparison: dict[str, Any],
+        confidences: dict[str, dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Attach feedback-driven confidence scores to ranked strategies."""
+        for row in comparison.get("rankings", []):
+            strat = row.get("strategy_name")
+            if strat in confidences:
+                row["feedback_confidence"] = confidences[strat]["confidence"]
+                row["feedback_note"] = confidences[strat]["notes"]
+            else:
+                row["feedback_confidence"] = 0.70
+                row["feedback_note"] = "No prior execution feedback."
+        return comparison
+
+    @staticmethod
     def load_lvtrade_backtest_results(path: str | Path) -> list[dict[str, Any]]:
         """Load and normalize existing LVTrade backtest harness results from JSON or CSV."""
         file_path = Path(path)
