@@ -182,7 +182,10 @@ class ResearchManager(TrackedComponent):
             elif sent_insight.label.value == "negative" and raw_action == ActionRecommendation.BUY:
                 final_action = ActionRecommendation.HOLD
                 confidence = round(confidence * 0.75, 4)
+                risk_warnings.append("BEARISH news sentiment detected; holding BUY pending confirmation.")
                 rationale.append("Sentiment conflict detected; holding pending confirmation.")
+            elif sent_insight.label.value == "negative":
+                risk_warnings.append("BEARISH news sentiment detected; exercise caution on entries.")
 
             if regime == MarketRegime.HIGH_VOLATILITY and risk_warnings:
                 final_action = ActionRecommendation.REDUCE_RISK

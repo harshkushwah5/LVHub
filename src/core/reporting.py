@@ -28,6 +28,29 @@ def ascii_equity_curve(values: list[float], width: int = 24) -> str:
     )
 
 
+def load_lvtrade_fii_dii(
+    csv_path: str | Path = Path("D:/harsh/Trade tool/data/fii_dii_history.csv"),
+    limit: int = 6,
+) -> list[dict[str, Any]]:
+    """Read recent FII/DII net flow rows from LVTrade's CSV file in read-only mode."""
+    path = Path(csv_path)
+    if not path.is_file():
+        return []
+    with path.open("r", encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    recent = rows[-limit:] if limit > 0 else rows
+    return [
+        {
+            "date": row.get("date", ""),
+            "category": row.get("category", ""),
+            "netvalue": float(row.get("netvalue") or 0.0),
+            "buyvalue": float(row.get("buyvalue") or 0.0),
+            "sellvalue": float(row.get("sellvalue") or 0.0),
+        }
+        for row in reversed(recent)
+    ]
+
+
 def render_daily_report_markdown(
     report_date: str,
     symbol: str,
@@ -35,6 +58,7 @@ def render_daily_report_markdown(
     historical_stats: dict[str, Any] | None = None,
     strategy_comparison: dict[str, Any] | None = None,
     release_gate_records: list[dict[str, Any]] | None = None,
+    market_context: dict[str, Any] | None = None,
 ) -> str:
     """Render a structured Markdown daily research report."""
     lines: list[str] = [
@@ -116,6 +140,33 @@ def render_daily_report_markdown(
     else:
         lines.append("- No Release Gate recommendations generated.")
 
+    lines.extend(["", "## 5. Market Context"])
+    if market_context:
+        lines.extend(
+            [
+                f"- **Overall Sentiment**: `{market_context.get('overall_label', 'NEUTRAL')}` "
+                f"(score={float(market_context.get('overall_score', 0.0)):+.2f})",
+                f"- **Sector Outlook**: {market_context.get('sector_outlook', 'Neutral / mixed')}",
+            ]
+        )
+        articles = market_context.get("articles") or []
+        if articles:
+            lines.append("- **Key Headlines**:")
+            for art in articles[:5]:
+                lines.append(
+                    f"  - [{art.get('sentiment', 'NEUTRAL')} | {float(art.get('score', 0.0)):+.2f}] "
+                    f"{art.get('headline', '')}"
+                )
+        fii_dii = market_context.get("fii_dii") or []
+        if fii_dii:
+            lines.extend(["", "| Date | Category | Net Value (Cr) |", "|---|---|---:|"])
+            for row in fii_dii[:6]:
+                lines.append(
+                    f"| {row.get('date')} | {row.get('category')} | {float(row.get('netvalue', 0.0)):,.2f} |"
+                )
+    else:
+        lines.append("- No market context available.")
+
     lines.append("")
     return "\n".join(lines)
 
@@ -128,6 +179,7 @@ def generate_daily_report(
     historical_stats: dict[str, Any] | None = None,
     strategy_comparison: dict[str, Any] | None = None,
     release_gate_records: list[dict[str, Any]] | None = None,
+    market_context: dict[str, Any] | None = None,
 ) -> Path:
     """Generate and save a Markdown daily research report to data/processed/reports/YYYY-MM-DD.md."""
     resolved_date = report_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -142,6 +194,7 @@ def generate_daily_report(
         historical_stats=historical_stats,
         strategy_comparison=strategy_comparison,
         release_gate_records=release_gate_records,
+        market_context=market_context,
     )
     out_path.write_text(content, encoding="utf-8")
     return out_path

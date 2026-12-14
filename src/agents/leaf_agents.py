@@ -7,6 +7,7 @@ import csv
 import json
 import sqlite3
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from src.analytics.strategy_tester import (
 from src.analytics.trade_miner import mine_trade_history
 from src.analytics.trend_analyzer import analyze_trend
 from src.core.shared_core import SharedResearchCore
+from src.data_ingestion.openai_summarizer import OpenAINotConfiguredError, OpenAISummarizer
 from src.data_ingestion.social_loader import normalize_social_posts
 from src.data_ingestion.tavily_news import TavilyNewsClient, TavilyNotConfiguredError
 from src.monitoring.audit_analyzer import LogAuditAnalyzer
@@ -142,9 +144,88 @@ class NewsSentimentAgent(BaseAgent):
         health_monitor: HealthMonitor,
         audit_analyzer: LogAuditAnalyzer,
         tavily_client: TavilyNewsClient | None = None,
+        openai_summarizer: OpenAISummarizer | None = None,
+        shared_core: SharedResearchCore | None = None,
     ) -> None:
         super().__init__("NewsSentimentAgent", health_monitor, audit_analyzer)
         self.tavily_client = tavily_client
+        self.openai_summarizer = openai_summarizer
+        self.shared_core = shared_core
+
+    async def run_daily_news_pipeline(
+        self,
+        watchlist: list[str] | None = None,
+        cache_dir: str | Path = Path("data/raw/news"),
+        report_date: str | None = None,
+        cost_tracker: Any | None = None,
+    ) -> dict[str, Any]:
+        """Fetch daily cached NSE/NIFTY news, classify top 5 via OpenAI (or lexicon fallback), and store in DB."""
+        resolved_date = report_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        items: list[NewsItem] = []
+        cache_file: Path | None = None
+        from_cache = False
+
+        if self.tavily_client is not None:
+            items, cache_file, from_cache = await self.tavily_client.fetch_daily_market_news(
+                watchlist=watchlist,
+                cache_dir=cache_dir,
+                report_date=resolved_date,
+                cost_tracker=cost_tracker,
+            )
+
+        if not items:
+            return {
+                "date": resolved_date,
+                "from_cache": from_cache,
+                "cache_file": str(cache_file) if cache_file else None,
+                "overall_score": 0.0,
+                "overall_label": "NEUTRAL",
+                "articles": [],
+            }
+
+        sentiment_bundle: dict[str, Any] | None = None
+        if self.openai_summarizer is not None:
+            try:
+                sentiment_bundle = await self.openai_summarizer.analyze_top_articles(
+                    items, max_articles=5, cost_tracker=cost_tracker
+                )
+            except OpenAINotConfiguredError:
+                sentiment_bundle = None
+
+        if sentiment_bundle is None:
+            articles: list[dict[str, Any]] = []
+            for item in items[:5]:
+                ins = analyze_sentiment(SentimentRequest(symbol="NIFTY50", items=[item]))
+                lbl = "BULLISH" if ins.score >= 0.15 else ("BEARISH" if ins.score <= -0.15 else "NEUTRAL")
+                articles.append(
+                    {
+                        "headline": item.title,
+                        "source": item.source,
+                        "sentiment": lbl,
+                        "score": round(ins.score, 4),
+                        "summary": item.body[:200] or item.title,
+                    }
+                )
+            avg_score = round(sum(a["score"] for a in articles) / len(articles), 4) if articles else 0.0
+            overall_label = "BULLISH" if avg_score >= 0.15 else ("BEARISH" if avg_score <= -0.15 else "NEUTRAL")
+            sentiment_bundle = {
+                "overall_score": avg_score,
+                "overall_label": overall_label,
+                "articles": articles,
+            }
+
+        if self.shared_core is not None and self.shared_core.has_persistence:
+            await self.shared_core.save_news_sentiment_records(
+                report_date=resolved_date,
+                articles=sentiment_bundle["articles"],
+            )
+
+        return {
+            "date": resolved_date,
+            "from_cache": from_cache,
+            "cache_file": str(cache_file) if cache_file else None,
+            **sentiment_bundle,
+        }
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> dict[str, Any]:
         """Aggregate news/social items (and optional live Tavily search) and score sentiment."""
