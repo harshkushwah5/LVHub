@@ -7,7 +7,7 @@ import asyncio
 import csv
 import json
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -40,7 +40,7 @@ from src.schemas.multi_agent import ResearchTaskRequest
 def _fresh_sample_bars(n_bars: int = 90) -> list:
     """Generate fresh sample OHLCV bars anchored to the current UTC timestamp."""
     bars = generate_synthetic_ohlcv(n_bars=n_bars, drift=0.003, volatility=0.01, seed=42)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     offset = now - bars[-1].timestamp
     for bar in bars:
         bar.timestamp = bar.timestamp + offset - timedelta(seconds=30)
@@ -197,7 +197,7 @@ async def run_all_cmd(
     try:
         if cfg.lvtrade_db_path.is_file():
             hist_stats = await rt["historical_agent"].ingest_lvtrade_history(cfg.lvtrade_db_path)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         errors.append(f"historical: {exc}")
 
     # 2. News & Sentiment Agent (daily cache + OpenAI top-5 + DB)
@@ -210,7 +210,7 @@ async def run_all_cmd(
         )
     except TavilyNotConfiguredError:
         pass
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         errors.append(f"news_sentiment: {exc}")
 
     # 3. Strategy Testing Agent
@@ -226,7 +226,7 @@ async def run_all_cmd(
         comp_md_path, comp_csv_path = generate_strategy_comparison_report(
             symbol=symbol, comparison=strategy_comp, output_dir=out_dir
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         errors.append(f"strategy: {exc}")
 
     # 4. Research Manager + Release Gate (inject BEARISH sentiment warning if applicable)
@@ -274,7 +274,7 @@ async def run_all_cmd(
         strat_confs = await tracker.update_strategy_confidences(all_fb)
         rt["strategy_agent"].apply_feedback_confidences(strategy_comp, strat_confs)
         feedback_bundle = {"metrics": fb_metrics, "strategy_confidences": strat_confs}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         errors.append(f"feedback: {exc}")
 
     report_path = generate_daily_report(
@@ -340,7 +340,7 @@ def dashboard_cmd(cfg: Settings) -> dict[str, Any]:
                 "status": loaded.get("status", "unknown"),
                 "duration_seconds": loaded.get("duration_seconds", 0.0),
             }
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     costs_path = cfg.processed_data_dir / "api_costs.csv"

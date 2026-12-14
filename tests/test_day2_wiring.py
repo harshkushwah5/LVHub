@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -69,14 +69,14 @@ def test_tavily_search_and_save_raw(tmp_path: Path) -> None:
                         "title": "NIFTY 50 holds steady above 24,500",
                         "content": "Banking and IT stocks lead gains in afternoon trade.",
                         "score": 0.91,
-                        "published_date": datetime.now(timezone.utc).isoformat(),
+                        "published_date": datetime.now(UTC).isoformat(),
                     },
                     {
                         "url": "https://moneycontrol.com/news/nifty-trend",
                         "title": "FII flows turn positive ahead of expiry",
                         "content": "Institutional buying supports index futures.",
                         "score": 0.85,
-                        "published_date": datetime.now(timezone.utc).isoformat(),
+                        "published_date": datetime.now(UTC).isoformat(),
                     },
                 ]
             },

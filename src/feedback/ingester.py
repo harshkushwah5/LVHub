@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,7 @@ def _parse_iso(raw: str | None) -> datetime | None:
         return None
     try:
         dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
     except ValueError:
         return None
 
@@ -122,7 +122,7 @@ class FeedbackIngester:
             slippage = round(actual_entry - ref_entry, 4)
             slippage_bps = round(((actual_entry - ref_entry) / ref_entry) * 10_000.0, 2) if ref_entry > 0 else 0.0
 
-            exec_dt = _parse_iso(trade.get("entry_time")) or datetime.now(timezone.utc)
+            exec_dt = _parse_iso(trade.get("entry_time")) or datetime.now(UTC)
             latency_sec = (
                 max(0.0, round((exec_dt - rec_time).total_seconds(), 2))
                 if rec_time is not None

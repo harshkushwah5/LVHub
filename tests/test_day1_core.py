@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,7 +21,10 @@ from src.agents.release_gate import ReleaseGate
 from src.config import Settings
 from src.core.shared_core import SharedResearchCore
 from src.data_ingestion.market_loader import generate_synthetic_ohlcv
-from src.data_ingestion.openai_summarizer import OpenAINotConfiguredError, OpenAISummarizer
+from src.data_ingestion.openai_summarizer import (
+    OpenAINotConfiguredError,
+    OpenAISummarizer,
+)
 from src.messaging.event_bus import InMemoryEventBus
 from src.monitoring.audit_analyzer import LogAuditAnalyzer
 from src.monitoring.health_monitor import HealthMonitor
@@ -179,7 +182,7 @@ def test_openai_summarizer_unconfigured_and_mocked() -> None:
             source="coindesk.com",
             title="BTC ETF inflows surge",
             body="Institutional inflows reached record highs.",
-            published_at=datetime.now(timezone.utc),
+            published_at=datetime.now(UTC),
         )
     ]
     summary = asyncio.run(summarizer.summarize_news("BTCUSDT", news))

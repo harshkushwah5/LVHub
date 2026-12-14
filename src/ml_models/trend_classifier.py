@@ -37,7 +37,7 @@ class TrendPredictorModel:
         self._is_fitted = False
         self._fallback_prob: float = 0.5
 
-    def fit(self, feature_df: pd.DataFrame) -> "TrendPredictorModel":
+    def fit(self, feature_df: pd.DataFrame) -> TrendPredictorModel:
         """Fit classifier to predict whether the next bar has positive log return."""
         work = feature_df.copy()
         work["target"] = (work["log_return"].shift(-1) > 0.0).astype(int)
@@ -83,7 +83,7 @@ class TrendPredictorModel:
         return path
 
     @classmethod
-    def load(cls, path: Path) -> "TrendPredictorModel":
+    def load(cls, path: Path) -> TrendPredictorModel:
         """Load saved model bundle from disk."""
         bundle = joblib.load(path)
         instance = cls()

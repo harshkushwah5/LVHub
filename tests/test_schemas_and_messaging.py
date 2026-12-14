@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
@@ -11,18 +11,18 @@ from pydantic import ValidationError
 from src.messaging.event_bus import InMemoryEventBus
 from src.messaging.serializer import MessageSerializer
 from src.schemas.contracts import (
+    SCHEMA_VERSION,
     ActionRecommendation,
     InsightEnvelope,
     MarketRegime,
     OHLCVBar,
-    SCHEMA_VERSION,
     TrendDirection,
     TrendSignal,
 )
 
 
 def test_ohlcv_validation_rejects_invalid_high_low() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with pytest.raises(ValidationError):
         OHLCVBar(
             timestamp=now,
@@ -35,7 +35,7 @@ def test_ohlcv_validation_rejects_invalid_high_low() -> None:
 
 
 def test_insight_envelope_ttl_and_schema_version() -> None:
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
     signal = TrendSignal(
         symbol="BTCUSDT",
         timeframe="1h",

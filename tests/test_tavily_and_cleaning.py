@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 import pandas as pd
@@ -80,7 +80,7 @@ def test_tavily_client_fetches_normalizes_and_caches() -> None:
                         "title": "Bitcoin surges on strong institutional inflows",
                         "content": "Analysts see bullish momentum and breakout above resistance.",
                         "score": 0.88,
-                        "published_date": datetime.now(timezone.utc).isoformat(),
+                        "published_date": datetime.now(UTC).isoformat(),
                     }
                 ]
             },
@@ -127,7 +127,7 @@ def test_live_sentiment_endpoint_unconfigured_and_mocked() -> None:
                         "title": "Strong rally and approval boost bullish sentiment",
                         "content": "Massive inflows support upward growth.",
                         "score": 0.9,
-                        "published_date": datetime.now(timezone.utc).isoformat(),
+                        "published_date": datetime.now(UTC).isoformat(),
                     }
                 ]
             },

@@ -1,5 +1,11 @@
 # LV Trade Researcher Agent — Architecture, Integration & Roadmap
 
+> **Current Implemented State (`v0.1.0`)**:
+> - **Core & Persistence**: YAML + `.env` config (`src/config.py`), async PostgreSQL (`asyncpg`) + SQLite store (`src/core/shared_core.py`), rotating JSON logger (`src/core/logging.py`), and API cost tracker (`src/core/cost_tracker.py`).
+> - **Agents & Manager**: `BaseAgent`, `HistoricalDataAgent` (read-only LVTrade `trades.db` & `daily_summary`), `StrategyTestingAgent` (60/40 walk-forward across `ema_crossover`, `donchian`, `atr_trailing` + `research/trend_results/summary.csv` loader), `NewsSentimentAgent` (Tavily daily cache + OpenAI `gpt-4o-mini` sentiment), `MarketTrendAgent`, `RiskAgent`, `TradeAnalysisAgent`, and `ResearchManager`.
+> - **Release Gate & Feedback**: Two-stage `ReleaseGate` (Gate 1 data quality/Sharpe/PF/significance + Gate 2 Portal/CLI approval + append-only audit log) and passive `FeedbackIngester` + `PerformanceTracker` (`src/feedback/`).
+> - **Automation**: CLI (`src/cli.py`), 4:00 PM IST scheduler with market-hours guard & 5-min retry (`src/scheduler.py`), and Windows Task Scheduler setup (`scripts/setup_scheduler.ps1`).
+
 ## 1. Objective & Scope
 
 The **LV Trade Researcher Agent** (`LVTrade-Research`) is a dedicated, decoupled research and intelligence service designed to support and continuously improve the **LV Trade Bot**. Rather than embedding heavy data mining, machine learning, and portfolio optimization inside the latency-sensitive execution loop, the researcher agent handles analytical workloads asynchronously and exposes actionable, schema-validated insights to the trading bot.

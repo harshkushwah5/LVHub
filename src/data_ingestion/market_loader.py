@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -51,7 +51,7 @@ def generate_synthetic_ohlcv(
 ) -> list[OHLCVBar]:
     """Generate deterministic synthetic OHLCV bars for testing and PoC demos."""
     rng = np.random.default_rng(seed)
-    start_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    start_time = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[OHLCVBar] = []
     price = start_price
 
@@ -89,7 +89,7 @@ def generate_synthetic_trades(n_trades: int = 30, seed: int = 7) -> list[TradeRe
         MarketRegime.SIDEWAYS_RANGE,
         MarketRegime.HIGH_VOLATILITY,
     ]
-    base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base_time = datetime(2026, 1, 1, tzinfo=UTC)
     trades: list[TradeRecord] = []
 
     for idx in range(n_trades):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,17 +14,19 @@ from src.analytics.strategy_tester import run_strategy_backtest
 from src.api.app import create_app
 from src.config import Settings
 from src.core.shared_core import SharedResearchCore
-from src.data_ingestion.market_loader import generate_synthetic_ohlcv, generate_synthetic_trades
+from src.data_ingestion.market_loader import (
+    generate_synthetic_ohlcv,
+    generate_synthetic_trades,
+)
 from src.messaging.event_bus import InMemoryEventBus
 from src.monitoring.audit_analyzer import LogAuditAnalyzer
 from src.monitoring.health_monitor import HealthMonitor
-from src.schemas.contracts import ActionRecommendation, NewsItem
+from src.schemas.contracts import NewsItem
 from src.schemas.multi_agent import (
     AgentHealthStatus,
     ApprovalStatus,
     AuditLogEntry,
     BacktestRequest,
-    ExecutionFeedbackRecord,
     ReleaseDecisionRequest,
     ResearchTaskRequest,
     TaskCheckpointState,
@@ -33,7 +35,7 @@ from src.schemas.multi_agent import (
 
 def _fresh_bars(n_bars: int = 80, drift: float = 0.004, seed: int = 12):
     bars = generate_synthetic_ohlcv(n_bars=n_bars, drift=drift, volatility=0.01, seed=seed)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # Anchor the latest bar within the last 60 seconds so < 5 min freshness passes
     offset = now - bars[-1].timestamp
     for bar in bars:
@@ -60,7 +62,7 @@ def test_strategy_backtester_runs_and_reports_metrics() -> None:
 
 def test_health_monitor_freshness_and_missing_data_alerts() -> None:
     monitor = HealthMonitor(max_data_age_seconds=300)
-    now = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 
     bars = generate_synthetic_ohlcv(n_bars=5)
     bars[-1].timestamp = now - timedelta(seconds=120)
@@ -106,7 +108,7 @@ def test_immutable_append_only_audit_analyzer() -> None:
     assert isinstance(recent, tuple)
     assert len(recent) == 2
 
-    with pytest.raises(Exception):
+    with pytest.raises((TypeError, ValueError)):
         entry1.decision_summary = "tampered"  # type: ignore[misc]
 
     insight = analyzer.analyze()
@@ -130,7 +132,7 @@ def test_research_manager_direct_agents_release_gate_and_checkpoint_resume() -> 
         NewsItem(
             source="wire",
             title="Bullish institutional inflows boost BTC rally",
-            published_at=datetime.now(timezone.utc),
+            published_at=datetime.now(UTC),
             author_credibility=0.9,
         )
     ]

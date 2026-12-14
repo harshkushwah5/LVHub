@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from src.schemas.contracts import NewsItem, OHLCVBar, utc_now
 from src.schemas.multi_agent import (
@@ -77,7 +77,7 @@ class HealthMonitor:
         reference_time: datetime | None = None,
     ) -> list[DataFreshnessReport]:
         """Validate < 5 min freshness and absence of missing data on core inputs."""
-        now = reference_time or datetime.now(timezone.utc)
+        now = reference_time or datetime.now(UTC)
         reports: list[DataFreshnessReport] = []
 
         if bars is not None:
@@ -92,7 +92,7 @@ class HealthMonitor:
                 )
             else:
                 latest_ts = max(
-                    b.timestamp if b.timestamp.tzinfo else b.timestamp.replace(tzinfo=timezone.utc)
+                    b.timestamp if b.timestamp.tzinfo else b.timestamp.replace(tzinfo=UTC)
                     for b in bars
                 )
                 age = max(0.0, (now - latest_ts).total_seconds())
@@ -119,7 +119,7 @@ class HealthMonitor:
                 )
             else:
                 latest_news = max(
-                    n.published_at if n.published_at.tzinfo else n.published_at.replace(tzinfo=timezone.utc)
+                    n.published_at if n.published_at.tzinfo else n.published_at.replace(tzinfo=UTC)
                     for n in news_items
                 )
                 age = max(0.0, (now - latest_news).total_seconds())

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from src.analytics.portfolio_optimizer import optimize_portfolio
@@ -96,7 +96,7 @@ def test_risk_sizing_var_cvar_and_stop_loss_cap() -> None:
 
 
 def test_sentiment_analyzer_scores_and_negation() -> None:
-    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
     pos_req = SentimentRequest(
         symbol="BTCUSDT",
         items=[

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +65,7 @@ def render_daily_report_markdown(
     lines: list[str] = [
         f"# LVHub Daily Research Report — {report_date}",
         "",
-        f"- **Generated At (UTC)**: {datetime.now(timezone.utc).isoformat()}",
+        f"- **Generated At (UTC)**: {datetime.now(UTC).isoformat()}",
         f"- **Primary Symbol**: `{symbol}`",
         "",
         "## 1. Market Summary (Tavily News)",
@@ -210,7 +210,7 @@ def generate_daily_report(
     execution_feedback: dict[str, Any] | None = None,
 ) -> Path:
     """Generate and save a Markdown daily research report to data/processed/reports/YYYY-MM-DD.md."""
-    resolved_date = report_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    resolved_date = report_date or datetime.now(UTC).strftime("%Y-%m-%d")
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{resolved_date}.md"
@@ -236,7 +236,7 @@ def generate_strategy_comparison_report(
     report_date: str | None = None,
 ) -> tuple[Path, Path]:
     """Generate Markdown and CSV strategy comparison reports with ASCII equity curves."""
-    resolved_date = report_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    resolved_date = report_date or datetime.now(UTC).strftime("%Y-%m-%d")
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     md_path = out_dir / f"strategy_comparison_{resolved_date}.md"

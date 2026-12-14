@@ -161,7 +161,7 @@ class OpenAISummarizer:
             score = max(-1.0, min(1.0, float(parsed.get("score", 0.0))))
             if parsed.get("summary"):
                 summary = str(parsed["summary"]).strip()
-        except Exception:  # noqa: BLE001
+        except Exception:
             upper = raw.upper()
             if "BULLISH" in upper:
                 sentiment, score = "BULLISH", 0.6

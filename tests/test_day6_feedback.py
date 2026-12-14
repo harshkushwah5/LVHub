@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from src.agents.strategy.agent import StrategyTestingAgent
@@ -12,13 +12,12 @@ from src.core.database import SharedResearchCore
 from src.core.reporting import generate_daily_report
 from src.feedback.ingester import FeedbackIngester
 from src.feedback.tracker import PerformanceTracker
-from src.monitoring.audit_analyzer import LogAuditAnalyzer
 from src.monitoring.health_monitor import HealthMonitor
 
 
 def test_feedback_ingestion_from_readonly_lvtrade_db(tmp_path: Path) -> None:
     lvtrade_db = tmp_path / "lvtrade_trades.db"
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rec_time = (now - timedelta(seconds=45)).isoformat()
     exec_time = now.isoformat()
 
@@ -58,7 +57,7 @@ def test_feedback_ingestion_from_readonly_lvtrade_db(tmp_path: Path) -> None:
 def test_performance_tracker_metrics_and_confidence_scoring(tmp_path: Path) -> None:
     core = SharedResearchCore(HealthMonitor(), db_path=tmp_path / "lvhub.db")
     tracker = PerformanceTracker(core, high_slippage_bps=25.0)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     rows = [
         {

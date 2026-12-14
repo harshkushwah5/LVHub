@@ -6,7 +6,7 @@ import asyncio
 import json
 import sqlite3
 from collections import deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -283,7 +283,7 @@ class SharedResearchCore:
         if not self.has_persistence:
             return -1
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         payload_json = json.dumps(payload)
 
         if self.uses_postgres:
@@ -419,7 +419,7 @@ class SharedResearchCore:
         """Persist classified news sentiment rows (date, headline, sentiment, score) to DB."""
         if not self.has_persistence or not articles:
             return 0
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         if self.uses_postgres:
             conn = await self._pg_connect()
@@ -526,7 +526,7 @@ class SharedResearchCore:
         """Persist reconciled LVTrade recommendation execution feedback rows."""
         if not self.has_persistence or not records:
             return 0
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         if self.uses_postgres:
             conn = await self._pg_connect()
@@ -633,7 +633,7 @@ class SharedResearchCore:
         """Upsert feedback-adjusted confidence score for a strategy."""
         if not self.has_persistence:
             return
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         if self.uses_postgres:
             conn = await self._pg_connect()
@@ -710,7 +710,7 @@ class SharedResearchCore:
         if not self.has_persistence:
             return -1
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         stats_json = json.dumps(stats)
         total_trades = int(stats.get("total_trades", 0))
         win_rate = float(stats.get("win_rate", 0.0))
@@ -778,7 +778,7 @@ class SharedResearchCore:
         if not self.has_persistence:
             return -1
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         payload_json = result.model_dump_json()
 
         if self.uses_postgres:
@@ -881,295 +881,6 @@ class SharedResearchCore:
                         (limit,),
                     ).fetchall()
             return [BacktestResult.model_validate_json(r["payload_json"]) for r in rows]
-
-        return await asyncio.to_thread(_query)
-
-    async def save_news_sentiment_records(
-        self,
-        report_date: str,
-        articles: list[dict[str, Any]],
-    ) -> int:
-        """Persist classified news sentiment rows (date, headline, sentiment, score) to DB."""
-        if not self.has_persistence or not articles:
-            return 0
-        now = datetime.now(timezone.utc).isoformat()
-
-        if self.uses_postgres:
-            conn = await self._pg_connect()
-            try:
-                await self._ensure_pg_schema(conn)
-                for art in articles:
-                    await conn.execute(
-                        """
-                        INSERT INTO news_sentiment
-                            (date, headline, sentiment, score, summary, source, created_at)
-                        VALUES ($1, $2, $3, $4, $5, $6, $7)
-                        """,
-                        report_date,
-                        str(art.get("headline", "")),
-                        str(art.get("sentiment", "NEUTRAL")),
-                        float(art.get("score", 0.0)),
-                        str(art.get("summary", "")),
-                        str(art.get("source", "tavily")),
-                        now,
-                    )
-                return len(articles)
-            finally:
-                await conn.close()
-
-        def _insert_many() -> int:
-            self._ensure_schema_sync()
-            with self._connect_sync() as conn:
-                conn.executemany(
-                    """
-                    INSERT INTO news_sentiment
-                        (date, headline, sentiment, score, summary, source, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
-                        (
-                            report_date,
-                            str(art.get("headline", "")),
-                            str(art.get("sentiment", "NEUTRAL")),
-                            float(art.get("score", 0.0)),
-                            str(art.get("summary", "")),
-                            str(art.get("source", "tavily")),
-                            now,
-                        )
-                        for art in articles
-                    ],
-                )
-            return len(articles)
-
-        return await asyncio.to_thread(_insert_many)
-
-    async def list_news_sentiment(
-        self,
-        report_date: str | None = None,
-        limit: int = 50,
-    ) -> list[dict[str, Any]]:
-        """Query persisted news_sentiment records from PostgreSQL or SQLite."""
-        if not self.has_persistence:
-            return []
-
-        if self.uses_postgres:
-            conn = await self._pg_connect()
-            try:
-                await self._ensure_pg_schema(conn)
-                if report_date:
-                    rows = await conn.fetch(
-                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
-                        "FROM news_sentiment WHERE date = $1 ORDER BY id DESC LIMIT $2",
-                        report_date,
-                        limit,
-                    )
-                else:
-                    rows = await conn.fetch(
-                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
-                        "FROM news_sentiment ORDER BY id DESC LIMIT $1",
-                        limit,
-                    )
-                return [dict(r) for r in rows]
-            finally:
-                await conn.close()
-
-        def _query_rows() -> list[dict[str, Any]]:
-            self._ensure_schema_sync()
-            with self._connect_sync() as conn:
-                if report_date:
-                    rows = conn.execute(
-                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
-                        "FROM news_sentiment WHERE date = ? ORDER BY id DESC LIMIT ?",
-                        (report_date, limit),
-                    ).fetchall()
-                else:
-                    rows = conn.execute(
-                        "SELECT id, date, headline, sentiment, score, summary, source, created_at "
-                        "FROM news_sentiment ORDER BY id DESC LIMIT ?",
-                        (limit,),
-                    ).fetchall()
-            return [{k: r[k] for k in r.keys()} for r in rows]
-
-        return await asyncio.to_thread(_query_rows)
-
-    async def save_recommendation_feedback(
-        self,
-        records: list[dict[str, Any]],
-    ) -> int:
-        """Persist reconciled LVTrade recommendation execution feedback rows."""
-        if not self.has_persistence or not records:
-            return 0
-        now = datetime.now(timezone.utc).isoformat()
-
-        if self.uses_postgres:
-            conn = await self._pg_connect()
-            try:
-                await self._ensure_pg_schema(conn)
-                for rec in records:
-                    await conn.execute(
-                        """
-                        INSERT INTO recommendation_feedback
-                            (recommendation_id, symbol, strategy_name, recommended_entry,
-                             actual_entry, actual_exit, actual_pnl, slippage, slippage_bps,
-                             latency_seconds, status, executed_at, created_at)
-                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-                        """,
-                        str(rec.get("recommendation_id", "")),
-                        str(rec.get("symbol", "")).upper(),
-                        str(rec.get("strategy_name", "default")),
-                        float(rec.get("recommended_entry", 0.0)),
-                        float(rec.get("actual_entry", 0.0)),
-                        float(rec.get("actual_exit", 0.0)),
-                        float(rec.get("actual_pnl", 0.0)),
-                        float(rec.get("slippage", 0.0)),
-                        float(rec.get("slippage_bps", 0.0)),
-                        float(rec.get("latency_seconds", 0.0)),
-                        str(rec.get("status", "executed")),
-                        str(rec.get("executed_at", now)),
-                        now,
-                    )
-                return len(records)
-            finally:
-                await conn.close()
-
-        def _insert() -> int:
-            self._ensure_schema_sync()
-            with self._connect_sync() as conn:
-                conn.executemany(
-                    """
-                    INSERT INTO recommendation_feedback
-                        (recommendation_id, symbol, strategy_name, recommended_entry,
-                         actual_entry, actual_exit, actual_pnl, slippage, slippage_bps,
-                         latency_seconds, status, executed_at, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
-                        (
-                            str(rec.get("recommendation_id", "")),
-                            str(rec.get("symbol", "")).upper(),
-                            str(rec.get("strategy_name", "default")),
-                            float(rec.get("recommended_entry", 0.0)),
-                            float(rec.get("actual_entry", 0.0)),
-                            float(rec.get("actual_exit", 0.0)),
-                            float(rec.get("actual_pnl", 0.0)),
-                            float(rec.get("slippage", 0.0)),
-                            float(rec.get("slippage_bps", 0.0)),
-                            float(rec.get("latency_seconds", 0.0)),
-                            str(rec.get("status", "executed")),
-                            str(rec.get("executed_at", now)),
-                            now,
-                        )
-                        for rec in records
-                    ],
-                )
-            return len(records)
-
-        return await asyncio.to_thread(_insert)
-
-    async def list_recommendation_feedback(self, limit: int = 100) -> list[dict[str, Any]]:
-        """Query persisted recommendation_feedback records."""
-        if not self.has_persistence:
-            return []
-
-        if self.uses_postgres:
-            conn = await self._pg_connect()
-            try:
-                await self._ensure_pg_schema(conn)
-                rows = await conn.fetch(
-                    "SELECT * FROM recommendation_feedback ORDER BY id DESC LIMIT $1",
-                    limit,
-                )
-                return [dict(r) for r in rows]
-            finally:
-                await conn.close()
-
-        def _query() -> list[dict[str, Any]]:
-            self._ensure_schema_sync()
-            with self._connect_sync() as conn:
-                rows = conn.execute(
-                    "SELECT * FROM recommendation_feedback ORDER BY id DESC LIMIT ?",
-                    (limit,),
-                ).fetchall()
-            return [{k: r[k] for k in r.keys()} for r in rows]
-
-        return await asyncio.to_thread(_query)
-
-    async def save_strategy_confidence(
-        self,
-        strategy_name: str,
-        confidence: float,
-        hit_rate: float,
-        avg_slippage: float,
-        sample_size: int,
-        notes: str = "",
-    ) -> None:
-        """Upsert feedback-adjusted confidence score for a strategy."""
-        if not self.has_persistence:
-            return
-        now = datetime.now(timezone.utc).isoformat()
-
-        if self.uses_postgres:
-            conn = await self._pg_connect()
-            try:
-                await self._ensure_pg_schema(conn)
-                await conn.execute(
-                    """
-                    INSERT INTO strategy_confidence
-                        (strategy_name, confidence, hit_rate, avg_slippage, sample_size, notes, updated_at)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7)
-                    ON CONFLICT (strategy_name) DO UPDATE SET
-                        confidence = EXCLUDED.confidence,
-                        hit_rate = EXCLUDED.hit_rate,
-                        avg_slippage = EXCLUDED.avg_slippage,
-                        sample_size = EXCLUDED.sample_size,
-                        notes = EXCLUDED.notes,
-                        updated_at = EXCLUDED.updated_at
-                    """,
-                    strategy_name,
-                    confidence,
-                    hit_rate,
-                    avg_slippage,
-                    sample_size,
-                    notes,
-                    now,
-                )
-            finally:
-                await conn.close()
-            return
-
-        def _upsert() -> None:
-            self._ensure_schema_sync()
-            with self._connect_sync() as conn:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO strategy_confidence
-                        (strategy_name, confidence, hit_rate, avg_slippage, sample_size, notes, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (strategy_name, confidence, hit_rate, avg_slippage, sample_size, notes, now),
-                )
-
-        await asyncio.to_thread(_upsert)
-
-    async def list_strategy_confidence(self) -> list[dict[str, Any]]:
-        """List stored strategy confidence scores."""
-        if not self.has_persistence:
-            return []
-
-        if self.uses_postgres:
-            conn = await self._pg_connect()
-            try:
-                await self._ensure_pg_schema(conn)
-                rows = await conn.fetch("SELECT * FROM strategy_confidence ORDER BY strategy_name")
-                return [dict(r) for r in rows]
-            finally:
-                await conn.close()
-
-        def _query() -> list[dict[str, Any]]:
-            self._ensure_schema_sync()
-            with self._connect_sync() as conn:
-                rows = conn.execute("SELECT * FROM strategy_confidence ORDER BY strategy_name").fetchall()
-            return [{k: r[k] for k in r.keys()} for r in rows]
 
         return await asyncio.to_thread(_query)
 

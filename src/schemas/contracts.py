@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any, Generic, TypeVar
 from uuid import uuid4
@@ -16,7 +16,7 @@ PayloadT = TypeVar("PayloadT", bound=BaseModel)
 
 def utc_now() -> datetime:
     """Return timezone-aware UTC timestamp."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class TrendDirection(str, Enum):
@@ -64,7 +64,7 @@ class OHLCVBar(BaseModel):
     volume: float = Field(ge=0.0)
 
     @model_validator(mode="after")
-    def validate_ohlc_bounds(self) -> "OHLCVBar":
+    def validate_ohlc_bounds(self) -> OHLCVBar:
         if self.high < max(self.open, self.close, self.low):
             raise ValueError("high must be >= open, close, and low")
         if self.low > min(self.open, self.close, self.high):
@@ -205,7 +205,7 @@ class PortfolioOptimizationRequest(BaseModel):
     correlation_id: str | None = None
 
     @model_validator(mode="after")
-    def validate_matrix_alignment(self) -> "PortfolioOptimizationRequest":
+    def validate_matrix_alignment(self) -> PortfolioOptimizationRequest:
         lengths = {len(self.returns_matrix.get(sym, [])) for sym in self.symbols}
         if len(lengths) != 1 or next(iter(lengths)) < 20:
             raise ValueError("Each symbol in returns_matrix must have equal length >= 20")
@@ -283,7 +283,7 @@ class InsightEnvelope(BaseModel, Generic[PayloadT]):
     payload: PayloadT
 
     @model_validator(mode="after")
-    def populate_expiry(self) -> "InsightEnvelope[PayloadT]":
+    def populate_expiry(self) -> InsightEnvelope[PayloadT]:
         if self.expires_at is None:
             self.expires_at = self.generated_at + timedelta(seconds=self.ttl_seconds)
         return self

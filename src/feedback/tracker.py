@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.core.shared_core import SharedResearchCore
@@ -14,7 +14,7 @@ def _parse_iso(raw: str | None) -> datetime | None:
         return None
     try:
         dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
     except ValueError:
         return None
 
@@ -37,7 +37,7 @@ class PerformanceTracker:
         now: datetime | None = None,
     ) -> dict[str, Any]:
         """Compute hit rate, avg slippage, latency, rolling 30-day accuracy, and P&L attribution."""
-        ref_now = now or datetime.now(timezone.utc)
+        ref_now = now or datetime.now(UTC)
         cutoff_30d = ref_now - timedelta(days=30)
 
         executed = [r for r in feedback_rows if r.get("status", "executed") == "executed"]

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from src.schemas.contracts import NewsItem
@@ -30,13 +30,13 @@ def normalize_social_posts(
         title = str(post.get("title") or text[:100]).strip()
         raw_ts = post.get("created_at") or post.get("published_at")
         if isinstance(raw_ts, datetime):
-            published_at = raw_ts if raw_ts.tzinfo else raw_ts.replace(tzinfo=timezone.utc)
+            published_at = raw_ts if raw_ts.tzinfo else raw_ts.replace(tzinfo=UTC)
         elif isinstance(raw_ts, str) and raw_ts.strip():
             published_at = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
             if published_at.tzinfo is None:
-                published_at = published_at.replace(tzinfo=timezone.utc)
+                published_at = published_at.replace(tzinfo=UTC)
         else:
-            published_at = datetime.now(timezone.utc)
+            published_at = datetime.now(UTC)
 
         raw_symbols = post.get("symbols") or ([default_symbol] if default_symbol else [])
         symbols = [str(sym).upper() for sym in raw_symbols if sym]

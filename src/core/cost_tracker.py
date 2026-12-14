@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +72,7 @@ class ApiCostTracker:
 
     def flush_daily(self, report_date: str | None = None) -> Path:
         """Append today's API cost summary row to data/processed/api_costs.csv."""
-        resolved_date = report_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        resolved_date = report_date or datetime.now(UTC).strftime("%Y-%m-%d")
         self.csv_path.parent.mkdir(parents=True, exist_ok=True)
         write_header = not self.csv_path.is_file() or self.csv_path.stat().st_size == 0
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from src.preprocessing.cleaning import clean_text
 from src.schemas.contracts import SentimentInsight, SentimentLabel, SentimentRequest
@@ -95,7 +95,7 @@ def analyze_sentiment(
     reference_time: datetime | None = None,
 ) -> SentimentInsight:
     """Aggregate news/social sentiment weighted by recency decay and author credibility."""
-    now = reference_time or datetime.now(timezone.utc)
+    now = reference_time or datetime.now(UTC)
     weighted_sum = 0.0
     total_weight = 0.0
     pos_count = 0
@@ -104,7 +104,7 @@ def analyze_sentiment(
 
     for item in request.items:
         item_score, drivers = _score_text(f"{item.title} {item.body}")
-        pub = item.published_at if item.published_at.tzinfo else item.published_at.replace(tzinfo=timezone.utc)
+        pub = item.published_at if item.published_at.tzinfo else item.published_at.replace(tzinfo=UTC)
         age_hours = max(0.0, (now - pub).total_seconds() / 3600.0)
         decay = 0.5 ** (age_hours / request.half_life_hours)
         weight = max(0.05, item.author_credibility) * decay

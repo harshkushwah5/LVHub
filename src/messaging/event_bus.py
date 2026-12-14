@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict, deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Protocol
+from typing import Any, Protocol
 
 from pydantic import BaseModel
 
@@ -94,7 +95,7 @@ class InMemoryEventBus:
             try:
                 await handler(decoded)
                 self.stats.delivered_count += 1
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.exception("Handler failed for topic=%s event_id=%s", topic, event_id)
                 self.dlq.append(DeadLetterRecord(topic=topic, raw_payload=raw, error=str(exc)))
                 self.stats.dlq_count += 1

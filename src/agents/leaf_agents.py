@@ -7,7 +7,7 @@ import csv
 import json
 import sqlite3
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +22,10 @@ from src.analytics.strategy_tester import (
 from src.analytics.trade_miner import mine_trade_history
 from src.analytics.trend_analyzer import analyze_trend
 from src.core.shared_core import SharedResearchCore
-from src.data_ingestion.openai_summarizer import OpenAINotConfiguredError, OpenAISummarizer
+from src.data_ingestion.openai_summarizer import (
+    OpenAINotConfiguredError,
+    OpenAISummarizer,
+)
 from src.data_ingestion.social_loader import normalize_social_posts
 from src.data_ingestion.tavily_news import TavilyNewsClient, TavilyNotConfiguredError
 from src.monitoring.audit_analyzer import LogAuditAnalyzer
@@ -77,15 +80,12 @@ def _compute_group_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
     max_streak = 0
     for p in pnls:
         cum += p
-        if cum > peak:
-            peak = cum
+        peak = max(peak, cum)
         dd = peak - cum
-        if dd > max_dd:
-            max_dd = dd
+        max_dd = max(max_dd, dd)
         if p < 0:
             streak += 1
-            if streak > max_streak:
-                max_streak = streak
+            max_streak = max(max_streak, streak)
         else:
             streak = 0
 
@@ -160,7 +160,7 @@ class NewsSentimentAgent(BaseAgent):
         cost_tracker: Any | None = None,
     ) -> dict[str, Any]:
         """Fetch daily cached NSE/NIFTY news, classify top 5 via OpenAI (or lexicon fallback), and store in DB."""
-        resolved_date = report_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        resolved_date = report_date or datetime.now(UTC).strftime("%Y-%m-%d")
         items: list[NewsItem] = []
         cache_file: Path | None = None
         from_cache = False
@@ -248,7 +248,7 @@ class NewsSentimentAgent(BaseAgent):
                     sources_used.append("shared_core.tavily_news")
                 except TavilyNotConfiguredError:
                     warnings.append("Tavily live fetch skipped: TAVILY_API_KEY not configured.")
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     warnings.append(f"Tavily live fetch failed gracefully: {exc}")
 
             if not items:

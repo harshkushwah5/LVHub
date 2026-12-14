@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -54,12 +54,12 @@ class TavilyNewsClient:
     @staticmethod
     def _parse_published_at(raw_date: str | None) -> datetime:
         if not raw_date:
-            return datetime.now(timezone.utc)
+            return datetime.now(UTC)
         try:
             parsed = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
-            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
         except ValueError:
-            return datetime.now(timezone.utc)
+            return datetime.now(UTC)
 
     @staticmethod
     def _extract_source(url: str | None) -> str:
@@ -152,12 +152,12 @@ class TavilyNewsClient:
         out_dir = Path(raw_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         slug = re.sub(r"[^a-z0-9]+", "_", query.lower()).strip("_")[:40] or "search"
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
         out_path = out_dir / f"tavily_{slug}_{stamp}.json"
         payload = {
             "query": query,
             "symbol": symbol,
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "fetched_at": datetime.now(UTC).isoformat(),
             "results": [item.model_dump(mode="json") for item in items[:max_results]],
         }
         out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -172,7 +172,7 @@ class TavilyNewsClient:
         cost_tracker: Any | None = None,
     ) -> tuple[list[NewsItem], Path, bool]:
         """Fetch daily NSE/NIFTY & watchlist news with aggressive YYYY-MM-DD.json caching."""
-        resolved_date = report_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        resolved_date = report_date or datetime.now(UTC).strftime("%Y-%m-%d")
         out_dir = Path(cache_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         cache_path = out_dir / f"{resolved_date}.json"
@@ -209,7 +209,7 @@ class TavilyNewsClient:
 
         payload = {
             "date": resolved_date,
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "fetched_at": datetime.now(UTC).isoformat(),
             "calls_made": self.calls_made,
             "results": [item.model_dump(mode="json") for item in all_items],
         }

@@ -61,7 +61,7 @@ class TrackedComponent:
                 )
             )
             return result
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             self.health_monitor.record_heartbeat(
                 self.name, self.role, elapsed_ms, ok=False, details=str(exc)

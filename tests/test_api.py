@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
 from src.api.app import create_app
 from src.config import Settings
-from src.data_ingestion.market_loader import generate_synthetic_ohlcv, generate_synthetic_trades
+from src.data_ingestion.market_loader import (
+    generate_synthetic_ohlcv,
+    generate_synthetic_trades,
+)
 from src.messaging.event_bus import InMemoryEventBus
 
 
@@ -56,7 +59,7 @@ def test_api_end_to_end_flow() -> None:
                 {
                     "source": "news",
                     "title": "Strong ETF inflows drive bullish rally",
-                    "published_at": datetime.now(timezone.utc).isoformat(),
+                    "published_at": datetime.now(UTC).isoformat(),
                     "author_credibility": 0.9,
                 }
             ],

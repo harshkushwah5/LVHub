@@ -127,7 +127,7 @@ class Settings(BaseModel):
         cls,
         yaml_path: str | Path | None = None,
         dotenv_path: str | Path | None = None,
-    ) -> "Settings":
+    ) -> Settings:
         """Build settings with precedence: os.environ > .env > YAML > field defaults."""
         resolved_yaml = Path(yaml_path or os.getenv("LVHUB_CONFIG_FILE", "config/settings.yaml"))
         resolved_dotenv = Path(dotenv_path or ".env")

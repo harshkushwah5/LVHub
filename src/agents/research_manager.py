@@ -256,7 +256,7 @@ class ResearchManager(TrackedComponent):
                 InsightEnvelope(correlation_id=correlation_id, payload=summary),
             )
             return summary
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             checkpoint.status = "failed"
             checkpoint.last_error = str(exc)
             checkpoint.updated_at = utc_now()

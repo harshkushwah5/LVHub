@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import csv
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from src.agents.strategy.agent import StrategyTestingAgent
-from src.analytics.strategy_tester import SUPPORTED_STRATEGIES, run_walk_forward_validation
+from src.analytics.strategy_tester import (
+    SUPPORTED_STRATEGIES,
+    run_walk_forward_validation,
+)
 from src.cli import main as cli_main
 from src.core.config import Settings
 from src.core.database import SharedResearchCore
@@ -31,7 +34,7 @@ from src.schemas.multi_agent import (
 
 def _fresh_bars(n_bars: int = 120, drift: float = 0.002, seed: int = 17):
     bars = generate_synthetic_ohlcv(n_bars=n_bars, drift=drift, volatility=0.012, seed=seed)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     offset = now - bars[-1].timestamp
     for bar in bars:
         bar.timestamp = bar.timestamp + offset - timedelta(seconds=30)

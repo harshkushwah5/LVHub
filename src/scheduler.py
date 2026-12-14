@@ -7,7 +7,8 @@ import json
 import time
 import traceback
 from collections.abc import Awaitable, Callable
-from datetime import datetime, time as dt_time, timedelta
+from datetime import datetime, timedelta
+from datetime import time as dt_time
 from pathlib import Path
 from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
@@ -82,7 +83,7 @@ async def run_with_retry(
                 "duration_ms": round((time.perf_counter() - start) * 1000.0, 2),
                 "last_run": datetime.now(IST).isoformat(),
             }
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             append_error_log(f"{step_name} (attempt {attempt})", exc, error_log_path=error_log_path)
             logger.error("Step '%s' failed on attempt %d: %s", step_name, attempt, exc)
             if attempt == 1 and retry_delay_seconds > 0:

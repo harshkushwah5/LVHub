@@ -4,22 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import csv
-import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from src.agents.leaf_agents import NewsSentimentAgent
 from src.cli import run_all_cmd
 from src.core.config import Settings
 from src.core.cost_tracker import ApiCostTracker
 from src.core.database import SharedResearchCore
 from src.data_ingestion.tavily_news import TavilyNewsClient, TavilyRateLimitError
 from src.integrations.openai_client import OpenAISummarizer
-from src.monitoring.audit_analyzer import LogAuditAnalyzer
 from src.monitoring.health_monitor import HealthMonitor
 from src.schemas.contracts import NewsItem
 
@@ -39,7 +36,7 @@ def test_tavily_daily_cache_and_rate_limit(tmp_path: Path) -> None:
                         "title": f"Market headline {http_calls}",
                         "content": "NSE NIFTY 50 institutional buying continues.",
                         "score": 0.9,
-                        "published_date": datetime.now(timezone.utc).isoformat(),
+                        "published_date": datetime.now(UTC).isoformat(),
                     }
                 ]
             },
@@ -116,7 +113,7 @@ def test_openai_sentiment_scoring_and_db_persistence(tmp_path: Path) -> None:
             source="moneycontrol.com",
             title=f"Headline {i}",
             body="Market rally continues.",
-            published_at=datetime.now(timezone.utc),
+            published_at=datetime.now(UTC),
         )
         for i in range(7)  # 7 items, must cap at 5 OpenAI calls
     ]
@@ -154,7 +151,7 @@ def test_full_pipeline_bearish_sentiment_warns_gate_and_writes_market_context(tm
                         "title": "Heavy FII selling drags NIFTY lower",
                         "content": "Global risk-off triggers sharp decline across sectors.",
                         "score": 0.9,
-                        "published_date": datetime.now(timezone.utc).isoformat(),
+                        "published_date": datetime.now(UTC).isoformat(),
                     }
                 ]
             },
