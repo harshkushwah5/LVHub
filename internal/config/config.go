@@ -29,6 +29,16 @@ type RiskConfig struct {
 // RiskLimits aliases RiskConfig for RiskManagerV2.
 type RiskLimits = RiskConfig
 
+// ComposerConfig configures the config-driven Strategy Composer.
+type ComposerConfig struct {
+	Enabled                       bool    `mapstructure:"enabled"`
+	MaxActiveStrategies           int     `mapstructure:"max_active_strategies"`
+	MinPaperTradesBeforePromotion int     `mapstructure:"min_paper_trades_before_promotion"`
+	MinEdgePctVsBaseline          float64 `mapstructure:"min_edge_pct_vs_baseline"`
+	PValueThreshold               float64 `mapstructure:"p_value_threshold"`
+	ReviewTimeIST                 string  `mapstructure:"review_time_ist"`
+}
+
 // Config aggregates secrets from .env/env and strategy/risk config from config.yaml.
 type Config struct {
 	DatabaseURL      string           `mapstructure:"database_url"`
@@ -59,6 +69,7 @@ type Config struct {
 	LVTradeBridgeEnabled   bool             `mapstructure:"lvtrade_bridge_enabled"`
 	Strategies             []StrategyConfig `mapstructure:"strategies"`
 	Risk                   RiskConfig       `mapstructure:"risk"`
+	Composer               ComposerConfig   `mapstructure:"composer"`
 }
 
 // Load reads .env (via Viper) and config.yaml, applying environment overrides.
@@ -75,6 +86,12 @@ func Load(configPaths ...string) (*Config, error) {
 	v.SetDefault("paper_trading.target_risk_multiple", 2.0)
 	v.SetDefault("paper_trading.max_concurrent_positions", 3)
 	v.SetDefault("lvtrade_bridge_enabled", false)
+	v.SetDefault("composer.enabled", true)
+	v.SetDefault("composer.max_active_strategies", 10)
+	v.SetDefault("composer.min_paper_trades_before_promotion", 50)
+	v.SetDefault("composer.min_edge_pct_vs_baseline", 5.0)
+	v.SetDefault("composer.p_value_threshold", 0.05)
+	v.SetDefault("composer.review_time_ist", "16:05")
 	v.SetDefault("risk.max_capital", 15000.0)
 	v.SetDefault("risk.max_per_position", 6500.0)
 	v.SetDefault("risk.max_positions", 3)
@@ -116,6 +133,7 @@ func Load(configPaths ...string) (*Config, error) {
 		"LVHUB_ADMIN_EMAILS", "LVHUB_SERVICE_API_KEY",
 		"TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ADMIN_CHAT_IDS",
 		"LVTRADE_BRIDGE_ENABLED",
+		"COMPOSER_ENABLED", "COMPOSER_MAX_ACTIVE", "COMPOSER_MIN_SAMPLES", "COMPOSER_MIN_EDGE_PCT",
 	} {
 		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
 			v.Set(strings.ToLower(key), val)
@@ -143,6 +161,18 @@ func Load(configPaths ...string) (*Config, error) {
 	}
 	if cfg.MaxConcurrentPositions == 0 {
 		cfg.MaxConcurrentPositions = v.GetInt("paper_trading.max_concurrent_positions")
+	}
+	if v.IsSet("composer_enabled") {
+		cfg.Composer.Enabled = v.GetBool("composer_enabled")
+	}
+	if v.IsSet("composer_max_active") {
+		cfg.Composer.MaxActiveStrategies = v.GetInt("composer_max_active")
+	}
+	if v.IsSet("composer_min_samples") {
+		cfg.Composer.MinPaperTradesBeforePromotion = v.GetInt("composer_min_samples")
+	}
+	if v.IsSet("composer_min_edge_pct") {
+		cfg.Composer.MinEdgePctVsBaseline = v.GetFloat64("composer_min_edge_pct")
 	}
 	if len(cfg.Strategies) == 0 {
 		cfg.Strategies = []StrategyConfig{

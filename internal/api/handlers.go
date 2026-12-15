@@ -11,6 +11,7 @@ import (
 
 	"github.com/harshkushwah5/LVHub/internal/audit"
 	"github.com/harshkushwah5/LVHub/internal/backtest"
+	"github.com/harshkushwah5/LVHub/internal/composer"
 	"github.com/harshkushwah5/LVHub/internal/correlation"
 	"github.com/harshkushwah5/LVHub/internal/eventbus"
 	"github.com/harshkushwah5/LVHub/internal/learning"
@@ -36,6 +37,8 @@ type Handlers struct {
 	adminEmails   map[string]bool
 	cfAccess      *CFAccess
 	paperTrader   *paper.Trader
+	composer      *composer.Composer
+	promoter      *composer.Promoter
 	sseLimiter    *SSERateLimiter
 }
 
@@ -72,6 +75,12 @@ func (h *Handlers) AttachSecurity(serviceAPIKey string, adminEmails map[string]b
 // AttachPaper wires the internal paper Trader into Handlers.
 func (h *Handlers) AttachPaper(t *paper.Trader) {
 	h.paperTrader = t
+}
+
+// AttachComposer wires the Strategy Composer and Promoter into Handlers.
+func (h *Handlers) AttachComposer(c *composer.Composer, p *composer.Promoter) {
+	h.composer = c
+	h.promoter = p
 }
 
 // AttachWeek3 wires EventBus, RiskManagerV2, and VIXAnalyzer into Handlers.
@@ -798,4 +807,162 @@ func (h *Handlers) GetPaperDashboard(c *fiber.Ctx) error {
   </script>
 </body>
 </html>`)
+}
+
+// GetComposerStrategies handles GET /api/composer/strategies?status=all|paper|live|retired|recommend_live.
+func (h *Handlers) GetComposerStrategies(c *fiber.Ctx) error {
+	status := strings.ToLower(strings.TrimSpace(c.Query("status", "all")))
+	if h.store == nil {
+		return c.JSON(fiber.Map{"status": status, "count": 0, "strategies": []any{}})
+	}
+	list, err := h.store.ListStrategies(c.Context(), status)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"status": status, "count": len(list), "strategies": list})
+}
+
+// GetComposerStrategyByID handles GET /api/composer/strategies/:id.
+func (h *Handlers) GetComposerStrategyByID(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid strategy id"})
+	}
+	if h.store == nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "strategy not found"})
+	}
+	strat, err := h.store.GetStrategyByID(c.Context(), id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	if strat == nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "strategy not found"})
+	}
+	evals, _ := h.store.GetRecentEvaluations(c.Context(), id, 20)
+	return c.JSON(fiber.Map{"strategy": strat, "recent_evaluations": evals})
+}
+
+// PostComposerStrategy handles POST /api/composer/strategies (admin-only).
+func (h *Handlers) PostComposerStrategy(c *fiber.Ctx) error {
+	var spec composer.StrategySpec
+	if err := c.BodyParser(&spec); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid spec JSON"})
+	}
+	if h.composer == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "composer unavailable"})
+	}
+	id, err := h.composer.Register(c.Context(), spec, "operator", nil)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	email, _ := c.Locals("user_email").(string)
+	if h.audit != nil {
+		h.audit.Record(c.Context(), "composer_register", "api:"+email, spec.Name, map[string]interface{}{"strategy_id": id}, "ok")
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": id, "name": spec.Name, "status": "paper"})
+}
+
+// PostComposerMutate handles POST /api/composer/strategies/:id/mutate (admin-only).
+func (h *Handlers) PostComposerMutate(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid strategy id"})
+	}
+	if h.composer == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "composer unavailable"})
+	}
+	newID, err := h.composer.MutateFromParent(c.Context(), id)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	email, _ := c.Locals("user_email").(string)
+	if h.audit != nil {
+		h.audit.Record(c.Context(), "composer_mutate", "api:"+email, strconv.Itoa(newID), map[string]interface{}{"parent_id": id}, "ok")
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": newID, "parent_id": id, "status": "paper"})
+}
+
+// PostComposerPromote handles POST /api/composer/strategies/:id/promote (admin-only).
+func (h *Handlers) PostComposerPromote(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid strategy id"})
+	}
+	if h.promoter == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "promoter unavailable"})
+	}
+	if err := h.promoter.PromoteToLive(c.Context(), id); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	email, _ := c.Locals("user_email").(string)
+	if h.audit != nil {
+		h.audit.Record(c.Context(), "composer_promote", "api:"+email, strconv.Itoa(id), nil, "ok")
+	}
+	return c.JSON(fiber.Map{"id": id, "status": "live"})
+}
+
+// PostComposerRetire handles POST /api/composer/strategies/:id/retire (admin-only).
+func (h *Handlers) PostComposerRetire(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid strategy id"})
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	_ = c.BodyParser(&body)
+	if body.Reason == "" {
+		body.Reason = "manual retire"
+	}
+	if h.store == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "storage unavailable"})
+	}
+	if err := h.store.UpdateStrategyStatus(c.Context(), id, "retired", body.Reason); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	email, _ := c.Locals("user_email").(string)
+	if h.audit != nil {
+		h.audit.Record(c.Context(), "composer_retire", "api:"+email, strconv.Itoa(id), map[string]interface{}{"reason": body.Reason}, "ok")
+	}
+	return c.JSON(fiber.Map{"id": id, "status": "retired", "reason": body.Reason})
+}
+
+// GetComposerLeaderboard handles GET /api/composer/leaderboard?days=30&min_trades=20.
+func (h *Handlers) GetComposerLeaderboard(c *fiber.Ctx) error {
+	days, _ := strconv.Atoi(c.Query("days", "30"))
+	if days <= 0 {
+		days = 30
+	}
+	minTrades, _ := strconv.Atoi(c.Query("min_trades", "20"))
+	if h.store == nil {
+		return c.JSON(fiber.Map{"days": days, "min_trades": minTrades, "leaderboard": []any{}})
+	}
+	since := time.Now().UTC().AddDate(0, 0, -days)
+	board, err := h.store.GetStrategyLeaderboard(c.Context(), since, minTrades)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"days": days, "min_trades": minTrades, "leaderboard": board})
+}
+
+// GetComposerEvaluations handles GET /api/composer/evaluations/:strategy_id?limit=50.
+func (h *Handlers) GetComposerEvaluations(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("strategy_id"))
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid strategy_id"})
+	}
+	limit, _ := strconv.Atoi(c.Query("limit", "50"))
+	if h.store == nil {
+		return c.JSON(fiber.Map{"strategy_id": id, "count": 0, "evaluations": []any{}})
+	}
+	evals, err := h.store.GetRecentEvaluations(c.Context(), id, limit)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"strategy_id": id, "count": len(evals), "evaluations": evals})
+}
+
+// GetComposerPrimitives handles GET /api/composer/primitives.
+func (h *Handlers) GetComposerPrimitives(c *fiber.Ctx) error {
+	return c.JSON(fiber.Map{"count": len(composer.Primitives), "primitives": composer.Primitives})
 }

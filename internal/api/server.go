@@ -84,6 +84,17 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/paper/pnl", h.GetPaperPnL)
 	api.Post("/paper/positions/:id/close", adminMW, h.PostPaperPositionClose)
 	app.Get("/paper", h.GetPaperDashboard)
+
+	// Week 4 Day 4: Strategy Composer
+	api.Get("/composer/strategies", h.GetComposerStrategies)
+	api.Get("/composer/strategies/:id", h.GetComposerStrategyByID)
+	api.Post("/composer/strategies", adminMW, h.PostComposerStrategy)
+	api.Post("/composer/strategies/:id/mutate", adminMW, h.PostComposerMutate)
+	api.Post("/composer/strategies/:id/promote", adminMW, h.PostComposerPromote)
+	api.Post("/composer/strategies/:id/retire", adminMW, h.PostComposerRetire)
+	api.Get("/composer/leaderboard", h.GetComposerLeaderboard)
+	api.Get("/composer/evaluations/:strategy_id", h.GetComposerEvaluations)
+	api.Get("/composer/primitives", h.GetComposerPrimitives)
 	api.Get("/reports/daily", h.GetDailyReport)
 	api.Get("/reports/weekly", h.GetWeeklyReports)
 	api.Get("/export/trades", h.ExportTradesCSV)

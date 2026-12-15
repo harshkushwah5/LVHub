@@ -20,6 +20,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/bot"
 	"github.com/harshkushwah5/LVHub/internal/bridge"
 	"github.com/harshkushwah5/LVHub/internal/clients"
+	"github.com/harshkushwah5/LVHub/internal/composer"
 	"github.com/harshkushwah5/LVHub/internal/config"
 	"github.com/harshkushwah5/LVHub/internal/correlation"
 	"github.com/harshkushwah5/LVHub/internal/entry"
@@ -183,6 +184,22 @@ func main() {
 		go paperSub.Start(ctx)
 	}
 
+	var comp *composer.Composer
+	var promoter *composer.Promoter
+	if cfg.Composer.Enabled {
+		comp = composer.New(store, log.Logger)
+		comp.SetMaxActive(cfg.Composer.MaxActiveStrategies)
+		sb := composer.NewStateBuilder(store)
+		promoter = composer.NewPromoter(comp, store, log.Logger)
+		promoter.Configure(
+			cfg.Composer.MinPaperTradesBeforePromotion,
+			cfg.Composer.MaxActiveStrategies,
+			cfg.Composer.MinEdgePctVsBaseline/100.0,
+			cfg.Composer.PValueThreshold,
+		)
+		mgr.AttachComposer(comp, sb)
+	}
+
 	go priceFeed.Start(ctx)
 	go oiMon.Start(ctx)
 	go smartExit.StartTickListener(ctx, bus)
@@ -203,7 +220,7 @@ func main() {
 		ist, _ := time.LoadLocation("Asia/Kolkata")
 		t := time.NewTicker(1 * time.Minute)
 		defer t.Stop()
-		var lastDaily, lastSession, lastCorr, lastWeekly string
+		var lastDaily, lastSession, lastCorr, lastWeekly, lastPromoter string
 		for {
 			select {
 			case <-ctx.Done():
@@ -229,6 +246,12 @@ func main() {
 					lastWeekly = dayKey
 					_, _ = weeklyRpt.Generate(ctx)
 				}
+				if isWeekday && loc.Hour() == 16 && loc.Minute() == 5 && lastPromoter != dayKey {
+					lastPromoter = dayKey
+					if promoter != nil {
+						_ = promoter.Review(ctx)
+					}
+				}
 			}
 		}
 	}()
@@ -237,6 +260,7 @@ func main() {
 	tgBot.SetAllowedChats(cfg.TelegramAllowedChatIDs, cfg.TelegramAdminChatIDs)
 	tgBot.AttachAudit(auditLogger)
 	tgBot.AttachPaper(paperTrader)
+	tgBot.AttachComposer(comp, promoter)
 	go tgBot.Start(ctx)
 
 	var cfAccess *api.CFAccess
@@ -251,6 +275,7 @@ func main() {
 	h.AttachWeek3(bus, riskMgr, vixAn)
 	h.AttachSecurity(cfg.ServiceAPIKey, cfg.AdminEmails, cfAccess, auditLogger)
 	h.AttachPaper(paperTrader)
+	h.AttachComposer(comp, promoter)
 	srv := api.NewServer(store, h)
 	go func() {
 		<-ctx.Done()

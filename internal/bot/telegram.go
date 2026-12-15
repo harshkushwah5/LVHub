@@ -16,6 +16,7 @@ import (
 
 	"github.com/harshkushwah5/LVHub/internal/audit"
 	"github.com/harshkushwah5/LVHub/internal/clients"
+	"github.com/harshkushwah5/LVHub/internal/composer"
 	"github.com/harshkushwah5/LVHub/internal/greeks"
 	"github.com/harshkushwah5/LVHub/internal/learning"
 	"github.com/harshkushwah5/LVHub/internal/paper"
@@ -41,6 +42,8 @@ type Bot struct {
 	adminChatIDs   map[int64]bool
 	audit          *audit.Logger
 	paperTrader    *paper.Trader
+	composer       *composer.Composer
+	promoter       *composer.Promoter
 	mu             sync.Mutex
 	challenges     map[int64]killswitchChallenge
 }
@@ -87,6 +90,12 @@ func (b *Bot) AttachAudit(al *audit.Logger) {
 // AttachPaper attaches the internal paper Trader to the bot.
 func (b *Bot) AttachPaper(t *paper.Trader) {
 	b.paperTrader = t
+}
+
+// AttachComposer attaches the Strategy Composer and Promoter to the bot.
+func (b *Bot) AttachComposer(c *composer.Composer, p *composer.Promoter) {
+	b.composer = c
+	b.promoter = p
 }
 
 // SetBacktestRunner attaches a callback for /backtest <strategy>.
@@ -153,7 +162,7 @@ func isDestructiveTelegramCmd(text string) bool {
 	}
 	cmd := strings.ToLower(strings.TrimPrefix(parts[0], "/"))
 	switch cmd {
-	case "stop", "paper_close":
+	case "stop", "paper_close", "retire", "promote":
 		return true
 	case "killswitch":
 		return len(parts) >= 2 && (strings.EqualFold(parts[1], "reset") || strings.EqualFold(parts[1], "confirm"))
@@ -624,6 +633,93 @@ func (b *Bot) HandleCommandForChat(ctx context.Context, chatID int64, text strin
 			return "Failed closing paper position: " + err.Error()
 		}
 		return fmt.Sprintf("Closed paper position #%d", id)
+
+	case "strategies":
+		if b.store == nil {
+			return "Strategies unavailable"
+		}
+		strats, err := b.store.GetActiveStrategies(ctx)
+		if err != nil || len(strats) == 0 {
+			return "No active generated strategies."
+		}
+		var sb strings.Builder
+		sb.WriteString("Active Strategies:\n")
+		for _, s := range strats {
+			sb.WriteString(fmt.Sprintf("- #%d %s [%s] (%s)\n", s.ID, s.Name, s.Status, s.CreatedBy))
+		}
+		return sb.String()
+
+	case "strategy":
+		if b.store == nil || len(parts) < 2 {
+			return "Usage: /strategy <id>"
+		}
+		id, err := strconv.Atoi(parts[1])
+		if err != nil || id <= 0 {
+			return "Invalid strategy ID"
+		}
+		s, err := b.store.GetStrategyByID(ctx, id)
+		if err != nil || s == nil {
+			return fmt.Sprintf("Strategy #%d not found.", id)
+		}
+		return fmt.Sprintf("Strategy #%d %s [%s]: %s\nSpec: %s", s.ID, s.Name, s.Status, s.Description, string(s.Spec))
+
+	case "leaderboard":
+		if b.store == nil {
+			return "Leaderboard unavailable"
+		}
+		days := 30
+		if len(parts) >= 2 {
+			if d, err := strconv.Atoi(parts[1]); err == nil && d > 0 {
+				days = d
+			}
+		}
+		board, err := b.store.GetStrategyLeaderboard(ctx, time.Now().UTC().AddDate(0, 0, -days), 1)
+		if err != nil || len(board) == 0 {
+			return fmt.Sprintf("No strategy leaderboard data in last %dd.", days)
+		}
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("Strategy Leaderboard (%dd):\n", days))
+		for i, p := range board {
+			if i >= 10 {
+				break
+			}
+			sb.WriteString(fmt.Sprintf("%d. %s [%s]: trades=%d win=%.1f%% edge=%+.1f%% PnL=₹%.2f\n",
+				i+1, p.StrategyName, p.Status, p.PaperTrades, p.WinRate*100, p.BaselineDelta*100, p.TotalPnL))
+		}
+		return sb.String()
+
+	case "retire":
+		if b.store == nil || len(parts) < 3 {
+			return "Usage: /retire <id> <reason>"
+		}
+		id, err := strconv.Atoi(parts[1])
+		if err != nil || id <= 0 {
+			return "Invalid strategy ID"
+		}
+		reason := strings.Join(parts[2:], " ")
+		if err := b.store.UpdateStrategyStatus(ctx, id, "retired", reason); err != nil {
+			return "Failed retiring strategy: " + err.Error()
+		}
+		if b.audit != nil {
+			b.audit.Record(ctx, "composer_retire", fmt.Sprintf("telegram:%d", chatID), strconv.Itoa(id), map[string]interface{}{"reason": reason}, "ok")
+		}
+		return fmt.Sprintf("Retired strategy #%d: %s", id, reason)
+
+	case "promote":
+		if b.promoter == nil || len(parts) < 2 {
+			return "Usage: /promote <id>"
+		}
+		id, err := strconv.Atoi(parts[1])
+		if err != nil || id <= 0 {
+			return "Invalid strategy ID"
+		}
+		if err := b.promoter.PromoteToLive(ctx, id); err != nil {
+			return "Promote failed: " + err.Error()
+		}
+		if b.audit != nil {
+			b.audit.Record(ctx, "composer_promote", fmt.Sprintf("telegram:%d", chatID), strconv.Itoa(id), nil, "ok")
+		}
+		return fmt.Sprintf("Promoted strategy #%d to live.", id)
 
 	default:
 		return "Commands: /status, /signals, /pnl, /options <symbol>, /options_signals, /options_trades, /options_perf <symbol> [days], /learn, /sectors, /breadth, /backtest <strategy>, /watch"

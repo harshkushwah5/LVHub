@@ -63,3 +63,11 @@ paper_trading:
   enabled: true
   target_risk_multiple: 2.0
   max_concurrent_positions: 3
+
+composer:
+  enabled: true
+  max_active_strategies: 10
+  min_paper_trades_before_promotion: 50
+  min_edge_pct_vs_baseline: 5
+  p_value_threshold: 0.05
+  review_time_ist: "16:05"

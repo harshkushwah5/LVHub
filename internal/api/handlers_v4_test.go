@@ -21,6 +21,9 @@ func TestWeek4OptionsEndpoints(t *testing.T) {
 		"/api/paper/positions?status=open",
 		"/api/paper/pnl?period=today",
 		"/paper",
+		"/api/composer/strategies?status=all",
+		"/api/composer/leaderboard?days=30&min_trades=20",
+		"/api/composer/primitives",
 	}
 	for _, path := range routes {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
