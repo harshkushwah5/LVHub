@@ -1,0 +1,171 @@
+package manager
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sync"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/harshkushwah5/LVHub/internal/agents"
+	"github.com/harshkushwah5/LVHub/internal/bridge"
+	"github.com/harshkushwah5/LVHub/internal/clients"
+	"github.com/harshkushwah5/LVHub/internal/gate"
+	"github.com/harshkushwah5/LVHub/internal/storage"
+)
+
+// ConsensusResult holds the merged output of a research cycle.
+type ConsensusResult struct {
+	Reports          []*agents.AgentReport `json:"reports"`
+	Signals          []agents.Signal       `json:"signals"`
+	ConsensusReached bool                  `json:"consensus_reached"`
+	Direction        string                `json:"direction"`
+	AvgConfidence    float64               `json:"avg_confidence"`
+	AgreeCount       int                   `json:"agree_count"`
+	GateDecision     *gate.GateDecision    `json:"gate_decision,omitempty"`
+	Timestamp        time.Time             `json:"timestamp"`
+}
+
+// ResearchManager runs all 4 agents concurrently via errgroup, builds consensus, gates, and notifies.
+type ResearchManager struct {
+	agents   []agents.Agent
+	store    *storage.Store
+	gate     *gate.ReleaseGate
+	bridge   *bridge.LVTradeBridge
+	telegram *clients.TelegramClient
+	chatID   string
+}
+
+// NewResearchManager constructs a ResearchManager.
+func NewResearchManager(
+	agentList []agents.Agent,
+	store *storage.Store,
+	releaseGate *gate.ReleaseGate,
+	br *bridge.LVTradeBridge,
+	tg *clients.TelegramClient,
+	chatID string,
+) *ResearchManager {
+	return &ResearchManager{
+		agents:   agentList,
+		store:    store,
+		gate:     releaseGate,
+		bridge:   br,
+		telegram: tg,
+		chatID:   chatID,
+	}
+}
+
+// EvaluateConsensus checks if >=3 agents agree on direction and avg confidence >= 0.6.
+func EvaluateConsensus(reports []*agents.AgentReport) ConsensusResult {
+	res := ConsensusResult{Reports: reports, Direction: "neutral", Timestamp: time.Now().UTC()}
+	dirCounts := map[string]int{"bullish": 0, "bearish": 0, "neutral": 0}
+	var sumConf float64
+	var valid int
+
+	for _, r := range reports {
+		if r == nil {
+			continue
+		}
+		valid++
+		sumConf += r.Confidence
+		res.Signals = append(res.Signals, r.Signals...)
+		if len(r.Signals) > 0 {
+			dirCounts[r.Signals[0].Direction]++
+		}
+	}
+	if valid > 0 {
+		res.AvgConfidence = math.Round((sumConf/float64(valid))*1000) / 1000
+	}
+
+	bestDir := "neutral"
+	bestCnt := 0
+	for d, cnt := range dirCounts {
+		if d != "neutral" && cnt > bestCnt {
+			bestCnt = cnt
+			bestDir = d
+		}
+	}
+	res.Direction = bestDir
+	res.AgreeCount = bestCnt
+	if bestCnt >= 3 && res.AvgConfidence >= 0.6 {
+		res.ConsensusReached = true
+	}
+	return res
+}
+
+// RunCycle runs all agents concurrently (individual errors do not abort other agents).
+func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error) {
+	g, gctx := errgroup.WithContext(ctx)
+	var mu sync.Mutex
+	reports := make([]*agents.AgentReport, 0, len(m.agents))
+
+	for _, ag := range m.agents {
+		agent := ag
+		g.Go(func() error {
+			rep, err := agent.Run(gctx)
+			if err != nil || rep == nil {
+				return nil // one failure must not fail the cycle
+			}
+			mu.Lock()
+			reports = append(reports, rep)
+			mu.Unlock()
+			return nil
+		})
+	}
+	_ = g.Wait()
+
+	cons := EvaluateConsensus(reports)
+
+	if m.store != nil {
+		_, _ = m.store.InsertReport(ctx, "research_manager", "consensus", "NIFTY", map[string]interface{}{
+			"consensus_reached": cons.ConsensusReached,
+			"direction":         cons.Direction,
+			"agree_count":       cons.AgreeCount,
+			"avg_confidence":    cons.AvgConfidence,
+			"agent_count":       len(reports),
+		}, cons.AvgConfidence)
+	}
+
+	if cons.ConsensusReached && m.gate != nil {
+		var dailyLoss float64
+		if m.store != nil {
+			if pnl, err := m.store.GetDailyPnL(ctx); err == nil && pnl < 0 {
+				dailyLoss = math.Abs(pnl)
+			}
+		}
+		cand := gate.SignalCandidate{
+			Symbol:       "NIFTY",
+			Direction:    cons.Direction,
+			Strategy:     "consensus",
+			EntryPrice:   100.0,
+			StopLoss:     80.0,
+			Target:       140.0,
+			Qty:          25,
+			PositionSize: 2500.0,
+			Confidence:   cons.AvgConfidence,
+		}
+		dec := m.gate.Evaluate(cand, dailyLoss, 0)
+		cons.GateDecision = &dec
+		if dec.Approved && m.bridge != nil {
+			_ = m.bridge.SendShadowSignal(ctx, bridge.ShadowSignalPayload{
+				Symbol:     dec.Candidate.Symbol,
+				Direction:  dec.Candidate.Direction,
+				Strategy:   dec.Candidate.Strategy,
+				EntryPrice: dec.Candidate.EntryPrice,
+				StopLoss:   dec.Candidate.StopLoss,
+				Target:     dec.Candidate.Target,
+				Confidence: dec.Candidate.Confidence,
+			})
+		}
+	}
+
+	if m.telegram != nil && m.chatID != "" {
+		msg := fmt.Sprintf("LVHub Cycle: direction=%s, agree=%d, conf=%.2f, consensus=%v",
+			cons.Direction, cons.AgreeCount, cons.AvgConfidence, cons.ConsensusReached)
+		_ = m.telegram.SendMessage(ctx, m.chatID, msg)
+	}
+
+	return cons, nil
+}
