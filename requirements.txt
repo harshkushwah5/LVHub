@@ -12,4 +12,5 @@ asyncpg>=0.30.0
 openai>=1.0.0
 smartapi-python>=1.5.0
 pyotp>=2.9.0
+python-telegram-bot>=21.0
 pytest>=8.3.0
