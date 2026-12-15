@@ -2,22 +2,32 @@ package api
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
 
+	"github.com/harshkushwah5/LVHub/internal/monitoring"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 )
 
-// NewServer creates and configures the Fiber HTTP server on :8080.
+// NewServer creates and configures the Fiber HTTP server on :8080 with Prometheus /metrics.
 func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	app.Use(cors.New())
+	app.Use(func(c *fiber.Ctx) error {
+		start := time.Now()
+		err := c.Next()
+		monitoring.APIRequestDuration.WithLabelValues(c.Path()).Observe(time.Since(start).Seconds())
+		return err
+	})
 
 	h := NewHandlers(store)
 	if len(customHandlers) > 0 && customHandlers[0] != nil {
 		h = customHandlers[0]
 	}
+
+	app.Get("/metrics", monitoring.FiberMetricsHandler)
 
 	api := app.Group("/api")
 	api.Get("/health", h.GetHealth)
@@ -25,6 +35,18 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/signals", h.GetSignals)
 	api.Get("/options/:symbol", h.GetOptionsBySymbol)
 	api.Get("/pnl/daily", h.GetDailyPnL)
+
+	// Week 2 Endpoints
+	api.Get("/learning/patterns", h.GetLearningPatterns)
+	api.Get("/learning/configs/:strategy", h.GetLearningConfigs)
+	api.Get("/learning/ab-tests", h.GetLearningABTests)
+	api.Get("/analytics/sectors", h.GetAnalyticsSectors)
+	api.Get("/analytics/breadth", h.GetAnalyticsBreadth)
+	api.Get("/analytics/sr/:symbol", h.GetAnalyticsSR)
+	api.Get("/backtest/:strategy", h.GetBacktest)
+	api.Get("/watchlist", h.GetWatchlist)
+	api.Post("/watchlist", h.PostWatchlist)
+	api.Delete("/watchlist/:symbol", h.DeleteWatchlist)
 
 	return app
 }
