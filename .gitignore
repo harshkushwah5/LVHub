@@ -1,6 +1,6 @@
 # Binaries
-lvhub
-lvhub.exe
+/lvhub
+/lvhub.exe
 *.exe
 
 # Secrets & Local Data

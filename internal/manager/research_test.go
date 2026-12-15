@@ -25,26 +25,46 @@ func (s stubAgent) Run(ctx context.Context) (*agents.AgentReport, error) {
 }
 
 func TestResearchManagerConcurrentAndConsensus(t *testing.T) {
-	bull := func(name string, conf float64) agents.Agent {
+	makeAgent := func(name, dir string, conf float64) agents.Agent {
 		return stubAgent{
 			name: name,
 			rep: &agents.AgentReport{
 				Agent:      name,
 				Confidence: conf,
-				Signals:    []agents.Signal{{Type: "test", Symbol: "NIFTY", Direction: "bullish", Strength: conf}},
+				Signals:    []agents.Signal{{Type: "test", Symbol: "NIFTY", Direction: dir, Strength: conf}},
 			},
 		}
 	}
 	fail := stubAgent{name: "broken", err: errors.New("api down")}
 
 	relGate := gate.NewReleaseGate(config.RiskConfig{MaxPerPosition: 6500, MaxPositions: 3, MaxRiskPerTrade: 750, DailyLossLimit: 2000}, false)
-	mgr := NewResearchManager([]agents.Agent{bull("a1", 0.7), bull("a2", 0.8), bull("a3", 0.65), fail}, nil, relGate, nil, nil, "")
 
-	cons, err := mgr.RunCycle(context.Background())
+	// 3 agree -> recommendation
+	mgr3 := NewResearchManager([]agents.Agent{
+		makeAgent("a1", "bullish", 0.7),
+		makeAgent("a2", "bullish", 0.8),
+		makeAgent("a3", "bullish", 0.65),
+		fail,
+	}, nil, relGate, nil, nil, "")
+
+	cons3, err := mgr3.RunCycle(context.Background())
 	require.NoError(t, err)
-	assert.Len(t, cons.Reports, 3)
-	assert.True(t, cons.ConsensusReached)
-	assert.Equal(t, "bullish", cons.Direction)
-	require.NotNil(t, cons.GateDecision)
-	assert.True(t, cons.GateDecision.Approved)
+	assert.Len(t, cons3.Reports, 3)
+	assert.True(t, cons3.ConsensusReached)
+	assert.Equal(t, "bullish", cons3.Direction)
+	require.NotNil(t, cons3.GateDecision)
+	assert.True(t, cons3.GateDecision.Approved)
+
+	// 2 agree -> no recommendation
+	mgr2 := NewResearchManager([]agents.Agent{
+		makeAgent("a1", "bullish", 0.8),
+		makeAgent("a2", "bullish", 0.8),
+		makeAgent("a3", "bearish", 0.7),
+		makeAgent("a4", "neutral", 0.6),
+	}, nil, relGate, nil, nil, "")
+
+	cons2, err := mgr2.RunCycle(context.Background())
+	require.NoError(t, err)
+	assert.False(t, cons2.ConsensusReached)
+	assert.Nil(t, cons2.GateDecision)
 }
