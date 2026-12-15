@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from src.core.shared_core import SharedResearchCore
+from src.feedback.trade_reader import TradeReader
 from src.schemas.multi_agent import ExecutionFeedbackRecord
 
 
@@ -23,65 +26,66 @@ def _parse_iso(raw: str | None) -> datetime | None:
 
 
 class FeedbackIngester:
-    """Passively reads LVTrade executed trades (read-only) and reconciles against recommendations."""
+    """Passively reads LVTrade executed trades (read-only) and stores daily feedback in LVHub."""
 
     def __init__(
         self,
         shared_core: SharedResearchCore,
         lvtrade_db_path: str | Path | None = None,
+        feedback_db_path: str | Path = Path("data/feedback/feedback.db"),
     ) -> None:
         self.shared_core = shared_core
         self.lvtrade_db_path = Path(lvtrade_db_path) if lvtrade_db_path is not None else None
+        self.feedback_db_path = Path(feedback_db_path)
+        self.trade_reader = TradeReader(self.lvtrade_db_path) if self.lvtrade_db_path else None
 
-    @staticmethod
-    def _read_executed_trades_sync(db_path: Path) -> list[dict[str, Any]]:
-        """Open LVTrade SQLite database in read-only mode and extract executed trades."""
-        if not db_path.is_file():
-            return []
-        uri = f"file:{db_path.resolve()}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
-        conn.row_factory = sqlite3.Row
-        try:
-            tables = {
-                r[0]
-                for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-            }
-            if "trades" not in tables:
-                return []
-            rows = conn.execute("SELECT * FROM trades ORDER BY id DESC").fetchall()
-            trades: list[dict[str, Any]] = []
-            for row in rows:
-                d = {k.lower(): row[k] for k in row.keys()}
-                entry_price = float(d.get("entry_price") or 0.0)
-                if entry_price <= 0.0:
-                    continue
-                trades.append(
-                    {
-                        "recommendation_id": d.get("recommendation_id"),
-                        "symbol": str(d.get("symbol") or "").upper(),
-                        "strategy_name": str(
-                            d.get("strategy_id") or d.get("strategy") or d.get("mode") or "default"
-                        ),
-                        "qty": float(d.get("qty") or 1.0),
-                        "entry_price": entry_price,
-                        "exit_price": float(d.get("exit_price") or entry_price),
-                        "actual_pnl": float(d.get("net_pnl", d.get("pnl", 0.0)) or 0.0),
-                        "entry_time": d.get("entry_time") or d.get("created_at"),
-                        "exit_time": d.get("exit_time") or d.get("closed_at"),
-                    }
-                )
-            return trades
-        finally:
-            conn.close()
+    def _init_feedback_db_sync(self) -> None:
+        self.feedback_db_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(str(self.feedback_db_path), timeout=10.0) as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS daily_feedback (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    date TEXT NOT NULL,
+                    total_trades INTEGER NOT NULL,
+                    fills_accuracy REAL NOT NULL,
+                    avg_slippage REAL NOT NULL,
+                    charges_impact REAL NOT NULL,
+                    predicted_pnl REAL NOT NULL,
+                    actual_gross_pnl REAL NOT NULL,
+                    actual_net_pnl REAL NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS strategy_performance (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    date TEXT NOT NULL,
+                    strategy_name TEXT NOT NULL,
+                    trades INTEGER NOT NULL,
+                    win_rate REAL NOT NULL,
+                    net_pnl REAL NOT NULL,
+                    avg_slippage REAL NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
 
     async def read_lvtrade_executed_trades(
         self, db_path: str | Path | None = None
     ) -> list[dict[str, Any]]:
         """Read executed trades from LVTrade DB strictly in read-only mode."""
-        resolved = Path(db_path) if db_path is not None else self.lvtrade_db_path
-        if resolved is None:
+        reader = TradeReader(db_path) if db_path is not None else self.trade_reader
+        if reader is None:
             return []
-        return await asyncio.to_thread(self._read_executed_trades_sync, resolved)
+        rows = await asyncio.to_thread(reader.get_recent_trades, 30)
+        return [
+            {
+                **r,
+                "actual_pnl": r["net_pnl"],
+            }
+            for r in rows
+            if r["entry_price"] > 0.0
+        ]
 
     @staticmethod
     def reconcile_recommendations(
@@ -116,8 +120,8 @@ class FeedbackIngester:
             used_trade_indices.add(matched_idx)
             trade = executed_trades[matched_idx]
             actual_entry = float(trade["entry_price"])
-            actual_exit = float(trade["exit_price"])
-            actual_pnl = float(trade["actual_pnl"])
+            actual_exit = float(trade.get("exit_price") or actual_entry)
+            actual_pnl = float(trade.get("actual_pnl", trade.get("net_pnl", 0.0)))
             ref_entry = rec_entry if rec_entry > 0 else actual_entry
             slippage = round(actual_entry - ref_entry, 4)
             slippage_bps = round(((actual_entry - ref_entry) / ref_entry) * 10_000.0, 2) if ref_entry > 0 else 0.0
@@ -180,3 +184,111 @@ class FeedbackIngester:
                 )
             )
         return reconciled
+
+    async def ingest_daily_feedback(
+        self,
+        target_date: str | None = None,
+        predicted_pnl_by_symbol: dict[str, float] | None = None,
+        expected_entries: dict[str, float] | None = None,
+        trades_override: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Pull today's trades from LVTrade trades.db, compute slippage/charges/strategy stats, and store in feedback.db."""
+        date_str = target_date or datetime.now(UTC).date().isoformat()
+        if trades_override is not None:
+            trades = list(trades_override)
+        elif self.trade_reader is not None:
+            trades = await asyncio.to_thread(self.trade_reader.get_recent_trades, 1)
+        else:
+            trades = []
+
+        total_trades = len(trades)
+        filled_count = sum(1 for t in trades if str(t.get("status", "")).lower() not in ("rejected", "cancelled"))
+        fills_accuracy = round(filled_count / total_trades, 4) if total_trades > 0 else 1.0
+
+        slippages: list[float] = []
+        by_strategy: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for t in trades:
+            sym = str(t.get("symbol") or "").upper()
+            entry = float(t.get("entry_price") or 0.0)
+            exp_entry = float((expected_entries or {}).get(sym, entry))
+            slip = entry - exp_entry
+            slippages.append(slip)
+            t_copy = {**t, "_slip": slip}
+            by_strategy[str(t.get("strategy_name") or "default")].append(t_copy)
+
+        avg_slippage = round(sum(slippages) / len(slippages), 4) if slippages else 0.0
+        gross_pnl = round(sum(float(t.get("gross_pnl", t.get("net_pnl", 0.0))) for t in trades), 4)
+        charges = round(sum(float(t.get("charges", 0.0)) for t in trades), 4)
+        net_pnl = round(sum(float(t.get("net_pnl", 0.0)) for t in trades), 4)
+        charges_impact = round(charges / max(abs(gross_pnl), 1.0), 4) if charges > 0 else 0.0
+        predicted_pnl = round(sum((predicted_pnl_by_symbol or {}).values()), 4)
+
+        strategy_stats: dict[str, dict[str, Any]] = {}
+        for strat, rows in sorted(by_strategy.items()):
+            wins = sum(1 for r in rows if float(r.get("net_pnl", 0.0)) > 0)
+            strat_net = sum(float(r.get("net_pnl", 0.0)) for r in rows)
+            strat_slip = sum(float(r["_slip"]) for r in rows) / len(rows)
+            strategy_stats[strat] = {
+                "trades": len(rows),
+                "win_rate": round(wins / len(rows), 4),
+                "net_pnl": round(strat_net, 4),
+                "avg_slippage": round(strat_slip, 4),
+            }
+
+        summary = {
+            "date": date_str,
+            "total_trades": total_trades,
+            "fills_accuracy": fills_accuracy,
+            "avg_slippage": avg_slippage,
+            "charges_impact": charges_impact,
+            "predicted_pnl": predicted_pnl,
+            "actual_gross_pnl": gross_pnl,
+            "actual_net_pnl": net_pnl,
+            "pnl_delta": round(net_pnl - predicted_pnl, 4),
+            "strategy_performance": strategy_stats,
+        }
+
+        def _store() -> None:
+            self._init_feedback_db_sync()
+            now = datetime.now(UTC).isoformat()
+            with sqlite3.connect(str(self.feedback_db_path), timeout=10.0) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO daily_feedback
+                        (date, total_trades, fills_accuracy, avg_slippage, charges_impact,
+                         predicted_pnl, actual_gross_pnl, actual_net_pnl, payload_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        date_str,
+                        total_trades,
+                        fills_accuracy,
+                        avg_slippage,
+                        charges_impact,
+                        predicted_pnl,
+                        gross_pnl,
+                        net_pnl,
+                        json.dumps(summary),
+                        now,
+                    ),
+                )
+                for strat, s_info in strategy_stats.items():
+                    conn.execute(
+                        """
+                        INSERT INTO strategy_performance
+                            (date, strategy_name, trades, win_rate, net_pnl, avg_slippage, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            date_str,
+                            strat,
+                            s_info["trades"],
+                            s_info["win_rate"],
+                            s_info["net_pnl"],
+                            s_info["avg_slippage"],
+                            now,
+                        ),
+                    )
+
+        await asyncio.to_thread(_store)
+        return summary

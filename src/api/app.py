@@ -17,6 +17,9 @@ from src.analytics.trend_analyzer import analyze_trend
 from src.config import Settings, get_settings
 from src.core.shared_core import SharedResearchCore
 from src.data_ingestion.tavily_news import TavilyNewsClient, TavilyNotConfiguredError
+from src.feedback.ingester import FeedbackIngester
+from src.feedback.tracker import PerformanceTracker
+from src.feedback.trade_reader import TradeReader
 from src.messaging.event_bus import InMemoryEventBus
 from src.messaging.serializer import SerializationFormat
 from src.monitoring.audit_analyzer import LogAuditAnalyzer
@@ -402,6 +405,41 @@ def create_app(
             "dlq_count": bus.stats.dlq_count,
             "topics": {k: len(v) for k, v in bus.stats.topic_history.items()},
         }
+
+    @application.get("/api/feedback/recent", dependencies=[Depends(verify_api_key)])
+    async def feedback_recent(days: int = 7) -> dict[str, object]:
+        reader = TradeReader(cfg.lvtrade_db_path)
+        trades = reader.get_recent_trades(days=days)
+        stats = reader.get_trade_stats(days=days)
+        return {"days": days, "stats": stats, "trades": trades}
+
+    @application.get("/api/feedback/performance", dependencies=[Depends(verify_api_key)])
+    async def feedback_performance(days: int = 30) -> dict[str, object]:
+        reader = TradeReader(cfg.lvtrade_db_path)
+        tracker = PerformanceTracker(shared_core)
+        return tracker.get_performance_summary(
+            days=days,
+            trade_reader=reader,
+            output_dir=cfg.feedback_db_path.parent,
+        )
+
+    @application.get("/api/feedback/accuracy", dependencies=[Depends(verify_api_key)])
+    async def feedback_accuracy(symbol: str = "NIFTY") -> dict[str, object]:
+        return PerformanceTracker.get_recommendation_accuracy(
+            trends_dir=cfg.processed_data_dir / "trends",
+            sentiment_dir=cfg.processed_data_dir / "sentiment",
+            market_dir=cfg.raw_data_dir / "market",
+            symbol=symbol,
+        )
+
+    @application.post("/api/feedback/ingest", dependencies=[Depends(verify_api_key)])
+    async def feedback_ingest_manual() -> dict[str, object]:
+        ingester = FeedbackIngester(
+            shared_core=shared_core,
+            lvtrade_db_path=cfg.lvtrade_db_path,
+            feedback_db_path=cfg.feedback_db_path,
+        )
+        return await ingester.ingest_daily_feedback()
 
     return application
 

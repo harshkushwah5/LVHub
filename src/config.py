@@ -92,6 +92,7 @@ class Settings(BaseModel):
     lvhub_db_path: Path = Field(default=Path("data/lvhub_research.db"))
     database_url: str = Field(default="")
     lvtrade_db_path: Path = Field(default=Path("D:/harsh/Trade tool/data/trades.db"))
+    feedback_db_path: Path = Field(default=Path("data/feedback/feedback.db"))
     lvtrade_env_path: Path = Field(default=Path("D:/harsh/Trade tool/.env"))
     lvtrade_reports_dir: Path = Field(default=Path("D:/harsh/Trade tool/reports"))
 
