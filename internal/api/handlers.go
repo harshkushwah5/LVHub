@@ -28,12 +28,13 @@ type Handlers struct {
 	wl        *watchlist.WatchlistManager
 	btEngine  *backtest.BacktestEngine
 	bus       *eventbus.EventBus
-	riskMgr    *risk.RiskManagerV2
-	vix        *correlation.VIXAnalyzer
-	audit      *audit.Logger
-	apiKey     string
-	adminKey   string
-	sseLimiter *SSERateLimiter
+	riskMgr       *risk.RiskManagerV2
+	vix           *correlation.VIXAnalyzer
+	audit         *audit.Logger
+	serviceAPIKey string
+	adminEmails   map[string]bool
+	cfAccess      *CFAccess
+	sseLimiter    *SSERateLimiter
 }
 
 // NewHandlers constructs Handlers.
@@ -55,11 +56,15 @@ func NewHandlers(store *storage.Store) *Handlers {
 	}
 }
 
-// AttachSecurity configures API/Admin keys and append-only audit logging.
-func (h *Handlers) AttachSecurity(apiKey, adminKey string, al *audit.Logger) {
-	h.apiKey = apiKey
-	h.adminKey = adminKey
+// AttachSecurity configures service-to-service API key, Cloudflare Access JWT, admin emails, and audit logging.
+func (h *Handlers) AttachSecurity(serviceAPIKey string, adminEmails map[string]bool, cfAccess *CFAccess, al *audit.Logger) {
+	h.serviceAPIKey = serviceAPIKey
+	h.adminEmails = adminEmails
+	h.cfAccess = cfAccess
 	h.audit = al
+	if cfAccess != nil {
+		cfAccess.AttachAudit(al)
+	}
 }
 
 // AttachWeek3 wires EventBus, RiskManagerV2, and VIXAnalyzer into Handlers.
@@ -341,10 +346,17 @@ func (h *Handlers) PostWatchlist(c *fiber.Ctx) error {
 // DeleteWatchlist handles DELETE /api/watchlist/:symbol.
 func (h *Handlers) DeleteWatchlist(c *fiber.Ctx) error {
 	sym := strings.ToUpper(c.Params("symbol"))
+	email, _ := c.Locals("user_email").(string)
 	if h.wl != nil {
 		if err := h.wl.Remove(c.Context(), sym); err != nil {
+			if h.audit != nil {
+				h.audit.Record(c.Context(), "watchlist_delete", "api:"+email, sym, map[string]interface{}{"error": err.Error()}, "error")
+			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
+	}
+	if h.audit != nil {
+		h.audit.Record(c.Context(), "watchlist_delete", "api:"+email, sym, nil, "ok")
 	}
 	return c.JSON(fiber.Map{"status": "removed", "symbol": sym})
 }
@@ -466,12 +478,40 @@ func (h *Handlers) PostRiskKillSwitchReset(c *fiber.Ctx) error {
 	if body.Reason == "" {
 		body.Reason = "manual admin reset"
 	}
+	email, _ := c.Locals("user_email").(string)
 	if h.riskMgr != nil {
 		if err := h.riskMgr.ResetKillSwitch(c.Context(), body.Reason); err != nil {
+			if h.audit != nil {
+				h.audit.Record(c.Context(), "killswitch_reset", "api:"+email, "kill_switch", map[string]interface{}{"reason": body.Reason, "error": err.Error()}, "error")
+			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
 	}
+	if h.audit != nil {
+		h.audit.Record(c.Context(), "killswitch_reset", "api:"+email, "kill_switch", map[string]interface{}{"reason": body.Reason}, "ok")
+	}
 	return c.JSON(fiber.Map{"status": "reset", "reason": body.Reason})
+}
+
+// PostIncomingSignal handles POST /api/signals/incoming from LVTrade bridge (service-to-service API key auth).
+func (h *Handlers) PostIncomingSignal(c *fiber.Ctx) error {
+	var body struct {
+		Symbol     string  `json:"symbol"`
+		Direction  string  `json:"direction"`
+		Strategy   string  `json:"strategy"`
+		Confidence float64 `json:"confidence"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
+	}
+	if h.audit != nil {
+		h.audit.Record(c.Context(), "incoming_signal", "service:lvtrade", body.Symbol, map[string]interface{}{
+			"direction":  body.Direction,
+			"strategy":   body.Strategy,
+			"confidence": body.Confidence,
+		}, "ok")
+	}
+	return c.JSON(fiber.Map{"status": "accepted", "symbol": body.Symbol})
 }
 
 // GetDailyReport handles GET /api/reports/daily?date=YYYY-MM-DD.

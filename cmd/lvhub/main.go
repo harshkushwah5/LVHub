@@ -67,8 +67,9 @@ func main() {
 
 	dbSSL := strings.Contains(cfg.DatabaseURL, "sslmode=require") || strings.Contains(cfg.DatabaseURL, "sslmode=verify-full")
 	log.Info().
-		Bool("api_key_set", cfg.APIKey != "").
-		Bool("admin_key_set", cfg.AdminKey != "").
+		Bool("cf_access_configured", cfg.CFAccessTeamDomain != "" && cfg.CFAccessAud != "").
+		Int("admin_emails", len(cfg.AdminEmails)).
+		Bool("service_api_key_set", cfg.ServiceAPIKey != "").
 		Bool("db_ssl", dbSSL).
 		Int("telegram_allowed_chats", len(cfg.TelegramAllowedChatIDs)).
 		Int("telegram_admin_chats", len(cfg.TelegramAdminChatIDs)).
@@ -76,8 +77,17 @@ func main() {
 		Msg("security configuration summary")
 
 	if strings.EqualFold(cfg.AppEnv, "production") {
-		if cfg.APIKey == "" || cfg.AdminKey == "" || !dbSSL || len(cfg.TelegramAdminChatIDs) == 0 {
-			log.Fatal().Msg("production mode requires APIKey, AdminKey, PostgreSQL SSL, and Telegram admin chat IDs")
+		if cfg.CFAccessTeamDomain == "" || cfg.CFAccessAud == "" {
+			log.Fatal().Msg("production requires CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD")
+		}
+		if len(cfg.AdminEmails) == 0 {
+			log.Fatal().Msg("production requires at least one LVHUB_ADMIN_EMAILS")
+		}
+		if !dbSSL {
+			log.Fatal().Msg("production requires DATABASE_URL with sslmode=require")
+		}
+		if len(cfg.TelegramAdminChatIDs) == 0 {
+			log.Fatal().Msg("production requires TELEGRAM_ADMIN_CHAT_IDS")
 		}
 	}
 	if err := storage.CheckDatabaseSSL(cfg.DatabaseURL, cfg.AppEnv, log.Logger); err != nil {
@@ -214,9 +224,17 @@ func main() {
 	tgBot.AttachAudit(auditLogger)
 	go tgBot.Start(ctx)
 
+	var cfAccess *api.CFAccess
+	if cfg.CFAccessTeamDomain != "" && cfg.CFAccessAud != "" {
+		cfAccess, err = api.NewCFAccess(ctx, cfg.CFAccessTeamDomain, cfg.CFAccessAud)
+		if err != nil {
+			log.Fatal().Err(err).Msg("cloudflare access init failed")
+		}
+	}
+
 	h := api.NewHandlers(store)
 	h.AttachWeek3(bus, riskMgr, vixAn)
-	h.AttachSecurity(cfg.APIKey, cfg.AdminKey, auditLogger)
+	h.AttachSecurity(cfg.ServiceAPIKey, cfg.AdminEmails, cfAccess, auditLogger)
 	srv := api.NewServer(store, h)
 	go func() {
 		<-ctx.Done()

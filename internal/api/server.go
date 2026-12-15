@@ -31,15 +31,21 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	app.Get("/metrics", monitoring.FiberMetricsHandler)
 	app.Get("/api/health", h.GetHealth)
 
+	// Service-to-service endpoint (LVTrade bridge posting back) — authenticated via service API key
+	serviceMW := func(c *fiber.Ctx) error { return c.Next() }
+	if h.serviceAPIKey != "" {
+		serviceMW = APIKeyMiddleware(h.serviceAPIKey, h.audit)
+	}
+	app.Post("/api/signals/incoming", serviceMW, h.PostIncomingSignal)
+
 	api := app.Group("/api")
-	api.Use(RateLimitMiddleware(h.audit))
-	if h.apiKey != "" {
-		api.Use(APIKeyMiddleware(h.apiKey, h.audit))
+	if h.cfAccess != nil {
+		api.Use(h.cfAccess.Middleware())
 	}
 
 	adminMW := func(c *fiber.Ctx) error { return c.Next() }
-	if h.adminKey != "" {
-		adminMW = AdminMiddleware(h.adminKey, h.audit)
+	if h.cfAccess != nil || len(h.adminEmails) > 0 {
+		adminMW = requireAdminEmail(h.adminEmails, h.audit)
 	}
 
 	api.Get("/reports", h.GetReports)

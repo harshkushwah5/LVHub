@@ -114,7 +114,7 @@ docker compose up -d --build
    sudo bash deploy/setup.sh
    ```
 2. Edit `/opt/lvhub/.env` with `LVHUB_ENV=prod` and your API keys.
-3. Configure Nginx + Let's Encrypt SSL using `deploy/nginx-lvhub.conf`, or run production Docker Compose:
+3. Configure Cloudflare Tunnel + Access using `deploy/cloudflared/setup.sh` (see `docs/deployment.md`), or run production Docker Compose:
    ```bash
    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
    ```

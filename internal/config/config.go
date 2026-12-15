@@ -46,8 +46,10 @@ type Config struct {
 	TelegramChatID   string           `mapstructure:"telegram_chat_id"`
 	LVTradeBaseURL         string           `mapstructure:"lvtrade_base_url"`
 	AppEnv                 string           `mapstructure:"app_env"`
-	APIKey                 string           `mapstructure:"lvhub_api_key"`
-	AdminKey               string           `mapstructure:"lvhub_admin_key"`
+	CFAccessTeamDomain     string           `mapstructure:"cf_access_team_domain"`
+	CFAccessAud            string           `mapstructure:"cf_access_aud"`
+	AdminEmails            map[string]bool  `mapstructure:"-"`
+	ServiceAPIKey          string           `mapstructure:"lvhub_service_api_key"`
 	TelegramAllowedChatIDs []int64          `mapstructure:"-"`
 	TelegramAdminChatIDs   []int64          `mapstructure:"-"`
 	ServerPort             int              `mapstructure:"server_port"`
@@ -102,7 +104,8 @@ func Load(configPaths ...string) (*Config, error) {
 		"ANGEL_TOTP_SECRET", "ANGEL_BASE_URL", "TAVILY_API_KEY", "TAVILY_BASE_URL",
 		"OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL",
 		"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "LVTRADE_BASE_URL",
-		"APP_ENV", "LVHUB_API_KEY", "LVHUB_ADMIN_KEY",
+		"APP_ENV", "CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD",
+		"LVHUB_ADMIN_EMAILS", "LVHUB_SERVICE_API_KEY",
 		"TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ADMIN_CHAT_IDS",
 	} {
 		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -114,6 +117,7 @@ func Load(configPaths ...string) (*Config, error) {
 	if err := v.Unmarshal(cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
+	cfg.AdminEmails = parseEmailSet(v.GetString("lvhub_admin_emails"))
 	cfg.TelegramAllowedChatIDs = parseChatIDList(v.GetString("telegram_allowed_chat_ids"))
 	if len(cfg.TelegramAllowedChatIDs) == 0 && cfg.TelegramChatID != "" {
 		cfg.TelegramAllowedChatIDs = parseChatIDList(cfg.TelegramChatID)
@@ -130,6 +134,17 @@ func Load(configPaths ...string) (*Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func parseEmailSet(raw string) map[string]bool {
+	out := make(map[string]bool)
+	for _, part := range strings.Split(raw, ",") {
+		e := strings.ToLower(strings.TrimSpace(part))
+		if e != "" {
+			out[e] = true
+		}
+	}
+	return out
 }
 
 func parseChatIDList(raw string) []int64 {
@@ -164,10 +179,9 @@ func (c *Config) ValidateSecrets() error {
 		"ANGEL_MPIN":         c.AngelMPIN,
 		"ANGEL_TOTP_SECRET":  c.AngelTOTPSecret,
 		"TAVILY_API_KEY":     c.TavilyAPIKey,
-		"OPENAI_API_KEY":     c.OpenAIAPIKey,
-		"TELEGRAM_BOT_TOKEN": c.TelegramBotToken,
-		"LVHUB_API_KEY":      c.APIKey,
-		"LVHUB_ADMIN_KEY":    c.AdminKey,
+		"OPENAI_API_KEY":        c.OpenAIAPIKey,
+		"TELEGRAM_BOT_TOKEN":    c.TelegramBotToken,
+		"LVHUB_SERVICE_API_KEY": c.ServiceAPIKey,
 	}
 	for name, val := range required {
 		trimmed := strings.TrimSpace(val)
@@ -182,11 +196,8 @@ func (c *Config) ValidateSecrets() error {
 	if _, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.TrimRight(totp, "=")); err != nil {
 		return fmt.Errorf("ANGEL_TOTP_SECRET is not valid Base32: %w", err)
 	}
-	if len(strings.TrimSpace(c.APIKey)) < 32 {
-		return fmt.Errorf("LVHUB_API_KEY must be at least 32 characters")
-	}
-	if len(strings.TrimSpace(c.AdminKey)) < 32 {
-		return fmt.Errorf("LVHUB_ADMIN_KEY must be at least 32 characters")
+	if len(strings.TrimSpace(c.ServiceAPIKey)) < 32 {
+		return fmt.Errorf("LVHUB_SERVICE_API_KEY must be at least 32 characters")
 	}
 	return nil
 }

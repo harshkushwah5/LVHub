@@ -1,32 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-# Oracle Cloud / Ubuntu UFW firewall hardening
-# Allow SSH (restrict to your static IP in production), HTTPS, and HTTP (for redirect)
-# Block direct access to 8080 (Fiber) and 5432 (PostgreSQL)
-
+# Cloudflare Tunnel deployment: all public ingress ports (22, 80, 443, 8080, 5432) are closed.
+ufw --force reset
 ufw default deny incoming
 ufw default allow outgoing
-ufw allow 22/tcp
-ufw allow 80/tcp
-ufw allow 443/tcp
-ufw deny 8080/tcp
-ufw deny 5432/tcp
+# Optional: keep port 22 open from a single IP as emergency fallback
+# ufw allow from <your-home-ip> to any port 22
 ufw --force enable
-
-# Install and configure Fail2ban for SSH brute-force protection
-apt-get update -y
-apt-get install -y fail2ban
-
-cat <<'EOF' > /etc/fail2ban/jail.local
-[sshd]
-enabled = true
-port = ssh
-filter = sshd
-logpath = /var/log/auth.log
-maxretry = 3
-bantime = 3600
-EOF
-
-systemctl enable fail2ban
-systemctl restart fail2ban
+ufw status verbose

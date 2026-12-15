@@ -2,38 +2,16 @@ package api
 
 import (
 	"sync"
-	"time"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/limiter"
-
-	"github.com/harshkushwah5/LVHub/internal/audit"
 )
 
-// ClientIP extracts the client IP, honoring X-Real-IP when behind Nginx.
+// ClientIP extracts the client IP, honoring CF-Connecting-IP / X-Real-IP when behind Cloudflare.
 func ClientIP(c *fiber.Ctx) string {
-	return c.Get("X-Real-IP", c.IP())
-}
-
-// RateLimitMiddleware applies a 60 req/min per-IP rate limit on /api.
-func RateLimitMiddleware(auditLog ...*audit.Logger) fiber.Handler {
-	var al *audit.Logger
-	if len(auditLog) > 0 {
-		al = auditLog[0]
+	if cfIP := c.Get("CF-Connecting-IP"); cfIP != "" {
+		return cfIP
 	}
-	return limiter.New(limiter.Config{
-		Max:        60,
-		Expiration: 1 * time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return ClientIP(c)
-		},
-		LimitReached: func(c *fiber.Ctx) error {
-			if al != nil {
-				al.Record(c.Context(), "rate_limit_hit", "api:"+ClientIP(c), c.Path(), nil, "denied")
-			}
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "rate limit exceeded"})
-		},
-	})
+	return c.Get("X-Real-IP", c.IP())
 }
 
 // SSERateLimiter restricts each IP to 1 concurrent SSE stream.
