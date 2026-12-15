@@ -10,6 +10,7 @@
     riskState:    '/api/risk/state',
     leaderboard:  '/api/composer/leaderboard?days=30&min_trades=10',
     audit:        '/api/audit?limit=20',
+    bridgeStatus: '/api/bridge/status',
     sseStream:    '/api/events/stream?filter=signal_fired,trade_opened,trade_closed,risk_alert',
   };
 
@@ -210,10 +211,19 @@
     connect();
   }
 
+  async function refreshBridge() {
+    const d = await get(api.bridgeStatus);
+    if (!d) return;
+    const state = !d.enabled ? 'disabled' : (d.dry_run ? 'dry-run ✓' : 'LIVE ⚡');
+    el('bridge-state').textContent = `State: ${state}`;
+    el('bridge-sent').textContent = `Sent today: ${d.sent_today || 0}`;
+    el('bridge-counts').textContent = `Acked: ${d.acked || 0} / Rejected: ${d.rejected || 0}`;
+  }
+
   async function refreshAll() {
     await Promise.all([
       refreshPnL(), refreshMarket(), refreshComposer(), refreshRisk(),
-      refreshPositions(), refreshLeaderboard(), refreshAudit(),
+      refreshPositions(), refreshLeaderboard(), refreshAudit(), refreshBridge(),
     ]);
     updateSystemStatus();
   }

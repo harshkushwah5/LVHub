@@ -207,7 +207,15 @@ func main() {
 	auditLogger := audit.NewLogger(store.Pool, log.Logger)
 	relGate := gate.NewReleaseGate(cfg.Risk, true)
 	lvBridge := bridge.NewLVTradeBridge(cfg.LVTradeBaseURL, nil, store)
+	lvBridge.Configure(cfg.LVTradeCallbackURL, cfg.LVTradeBridgeEnabled, cfg.LVTradeBridgeDryRun, log.Logger)
 	lvBridge.AttachAudit(auditLogger)
+	if cfg.LVTradeBridgeEnabled && !cfg.LVTradeBridgeDryRun {
+		log.Warn().Msg("LVTrade bridge is ENABLED with DRY_RUN=false — real signals will be sent to LVTrade")
+	} else if cfg.LVTradeBridgeEnabled && cfg.LVTradeBridgeDryRun {
+		log.Info().Msg("LVTrade bridge enabled in DRY_RUN mode — signals logged, not sent")
+	} else {
+		log.Info().Msg("LVTrade bridge disabled — paper-only mode")
+	}
 	mgr := manager.NewResearchManager(agentList, store, relGate, lvBridge, tgClient, cfg.TelegramChatID)
 
 	bus := eventbus.New(log.Logger)
@@ -414,6 +422,7 @@ func main() {
 	tgBot.AttachComposer(comp, promoter)
 	tgBot.AttachComposerAuto(autoPromoter)
 	tgBot.AttachAngel(angelClient)
+	tgBot.AttachBridge(lvBridge)
 	go tgBot.Start(ctx)
 
 	var cfAccess *api.CFAccess
@@ -431,6 +440,7 @@ func main() {
 	h.AttachComposer(comp, promoter)
 	h.AttachComposerAuto(costGuard, cfg.ComposerAutomation.MaxChildrenPerWeek)
 	h.AttachAngel(angelClient)
+	h.AttachBridge(lvBridge, bus)
 	srv := api.NewServer(store, h)
 	go func() {
 		<-ctx.Done()
