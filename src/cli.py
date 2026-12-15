@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from src.agents.historical.agent import HistoricalDataAgent
 from src.agents.leaf_agents import NewsSentimentAgent
 from src.agents.market_trend.agent import MarketTrendAgentV2
+from src.agents.news_sentiment.agent import NewsSentimentAgentV2
 from src.agents.strategy.agent import StrategyTestingAgent
 from src.core.config import Settings, get_settings
 from src.core.cost_tracker import ApiCostTracker
@@ -394,6 +395,24 @@ def trend_cmd(
     return agent.run_for_symbol(symbol=symbol).to_dict()
 
 
+async def sentiment_cmd(
+    cfg: Settings,
+    verbose: bool = False,
+) -> dict[str, Any]:
+    """Run News & Sentiment Agent v2 on real/cached news and return SentimentReport."""
+    rt = _build_runtime(cfg)
+    agent = NewsSentimentAgentV2(
+        tavily_client=rt["tavily"],
+        openai_summarizer=rt["summarizer"],
+        raw_news_dir=cfg.raw_data_dir / "news",
+        processed_sentiment_dir=cfg.processed_data_dir / "sentiment",
+    )
+    result = await agent.run()
+    if not verbose:
+        result = {k: v for k, v in result.items() if k != "articles"}
+    return result
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser for python -m src.cli."""
     parser = argparse.ArgumentParser(prog="lvhub", description="LVHub Research CLI Runner")
@@ -419,6 +438,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_trend = sub.add_parser("trend", help="Run Market Trend Agent v2 on real market data")
     p_trend.add_argument("--symbol", default="NIFTY", help="Index/stock symbol (default: NIFTY)")
     p_trend.add_argument("--all", action="store_true", dest="run_all", help="Analyze all symbols and sector rotation")
+
+    p_sent = sub.add_parser("sentiment", help="Run News & Sentiment Agent v2")
+    p_sent.add_argument("--verbose", action="store_true", help="Include all scored articles in output")
     return parser
 
 
@@ -443,6 +465,8 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
         output = dashboard_cmd(cfg)
     elif args.command == "trend":
         output = trend_cmd(cfg, symbol=args.symbol, run_all=args.run_all)
+    elif args.command == "sentiment":
+        output = asyncio.run(sentiment_cmd(cfg, verbose=args.verbose))
     else:
         parser.print_help()
         return 1
