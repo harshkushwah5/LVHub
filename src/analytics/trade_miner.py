@@ -82,14 +82,22 @@ def mine_trade_history(request: TradeMiningRequest) -> StrategyMiningInsight:
     if expectancy <= 0:
         recommendations.append("Negative or flat expectancy detected; review entry filters and fee drag.")
     if max_streak >= 5:
-        recommendations.append(f"Observed {max_streak} consecutive losses; add drawdown cooldown circuit breaker.")
+        recommendations.append(
+            f"Observed {max_streak} consecutive losses; add drawdown cooldown circuit breaker."
+        )
     for regime_name, stats in regime_breakdown.items():
         if stats["trades"] >= 3 and stats["avg_pnl"] < 0:
-            recommendations.append(f"Disable or down-size entries during '{regime_name}' regime (avg_pnl={stats['avg_pnl']}).")
+            recommendations.append(
+                f"Disable or down-size entries during '{regime_name}' regime (avg_pnl={stats['avg_pnl']})."
+            )
     if symbol_pnl[worst_symbol] < 0:
-        recommendations.append(f"Review execution slippage or signal quality on {worst_symbol} (net_pnl={round(symbol_pnl[worst_symbol], 2)}).")
+        recommendations.append(
+            f"Review execution slippage or signal quality on {worst_symbol} (net_pnl={round(symbol_pnl[worst_symbol], 2)})."
+        )
     if not recommendations:
-        recommendations.append("Strategy edge is positive across observed trades; continue shadow/live tracking.")
+        recommendations.append(
+            "Strategy edge is positive across observed trades; continue shadow/live tracking."
+        )
 
     return StrategyMiningInsight(
         strategy_id=request.strategy_id,

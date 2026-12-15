@@ -960,10 +960,7 @@ class SharedResearchCore:
 
     def feedback_summary(self, symbol: str | None = None, recent_limit: int = 10) -> ExecutionFeedbackSummary:
         """Aggregate stored execution feedback for agents (e.g. TradeAnalysis, Risk, StrategyTesting)."""
-        records = [
-            r for r in self._feedback
-            if symbol is None or r.symbol.upper() == symbol.upper()
-        ]
+        records = [r for r in self._feedback if symbol is None or r.symbol.upper() == symbol.upper()]
         if not records:
             return ExecutionFeedbackSummary(
                 total_feedbacks=0,
@@ -1004,7 +1001,9 @@ class SharedResearchCore:
         health_snap = self.health_monitor.snapshot()
 
         freshness_ok = all(r.is_fresh for r in freshness_reports) if freshness_reports else False
-        completeness_ok = all(not r.missing_data_detected for r in freshness_reports) if freshness_reports else False
+        completeness_ok = (
+            all(not r.missing_data_detected for r in freshness_reports) if freshness_reports else False
+        )
         source_health_ok = health_snap.overall_status != AgentHealthStatus.UNHEALTHY
 
         blocking_reasons: list[str] = []

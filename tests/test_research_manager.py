@@ -44,8 +44,12 @@ def _seed_market_history(market_dir: Path, symbol: str = "NIFTY", end_date: str 
 
 
 def test_synthesizer_openai_and_fallback() -> None:
-    trend = TrendReport("NIFTY", "2026-12-15", "BULLISH", 82, 24500.0, 24200.0, 64.0, 120.0, 28.0, 18.5, "Strong uptrend")
-    sent = SentimentReport("2026-12-15", "POSITIVE", 0.65, 5, [], [], {"BROAD_MARKET": 0.65}, "IMPROVING", "Positive cues")
+    trend = TrendReport(
+        "NIFTY", "2026-12-15", "BULLISH", 82, 24500.0, 24200.0, 64.0, 120.0, 28.0, 18.5, "Strong uptrend"
+    )
+    sent = SentimentReport(
+        "2026-12-15", "POSITIVE", 0.65, 5, [], [], {"BROAD_MARKET": 0.65}, "IMPROVING", "Positive cues"
+    )
     fb = {"total_trades": 4, "net_pnl": 850.0, "win_loss_ratio": 3.0}
 
     class _MockCompletions:
@@ -91,7 +95,13 @@ def test_research_manager_v2_full_and_partial_failure(tmp_path: Path, capsys) ->
     _seed_market_history(data_dir / "raw" / "market", "NIFTY", "2026-12-15")
     save_news_data(
         "2026-12-15",
-        [{"title": "NIFTY rally continues on FII inflows", "summary": "NSE indices hit highs.", "source": "et.com"}],
+        [
+            {
+                "title": "NIFTY rally continues on FII inflows",
+                "summary": "NSE indices hit highs.",
+                "source": "et.com",
+            }
+        ],
         base_dir=data_dir / "raw" / "news",
     )
 

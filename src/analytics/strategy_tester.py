@@ -118,12 +118,7 @@ def _simulate_equity_and_metrics(
     else:
         profit_factor = 0.0
 
-    passed = (
-        total_trades >= 2
-        and sharpe > 0.0
-        and max_dd <= 0.35
-        and total_return_pct > 0.0
-    )
+    passed = total_trades >= 2 and sharpe > 0.0 and max_dd <= 0.35 and total_return_pct > 0.0
 
     notes: list[str] = []
     if total_trades < 2:

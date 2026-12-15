@@ -57,10 +57,7 @@ def optimize_portfolio(
     target_weights = {sym: round(float(w), 4) for sym, w in zip(symbols, weights)}
     # Normalize rounded weights slightly so sum stays cleanly near 1.0
     current = request.current_weights or {sym: 0.0 for sym in symbols}
-    weight_deltas = {
-        sym: round(target_weights[sym] - float(current.get(sym, 0.0)), 4)
-        for sym in symbols
-    }
+    weight_deltas = {sym: round(target_weights[sym] - float(current.get(sym, 0.0)), 4) for sym in symbols}
     rebalance_recommended = any(abs(delta) >= request.rebalance_threshold for delta in weight_deltas.values())
 
     exp_ret = float(weights @ mu)

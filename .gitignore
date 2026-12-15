@@ -26,6 +26,7 @@ data/models/*
 *.pem
 *.key
 *.db
+data/feedback/*.db
 
 # IDE & OS
 .vscode/

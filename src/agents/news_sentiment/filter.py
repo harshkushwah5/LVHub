@@ -36,8 +36,7 @@ def deduplicate_news(
         if not title:
             continue
         is_dup = any(
-            SequenceMatcher(None, title, prev).ratio() >= similarity_threshold
-            for prev in seen_titles
+            SequenceMatcher(None, title, prev).ratio() >= similarity_threshold for prev in seen_titles
         )
         if not is_dup:
             seen_titles.append(title)

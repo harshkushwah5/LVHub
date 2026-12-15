@@ -525,7 +525,9 @@ def create_app(
         return latest
 
     @application.get("/api/trend/history")
-    async def api_trend_history(days: int = Query(default=7, ge=1, le=365), symbol: str = "NIFTY") -> dict[str, object]:
+    async def api_trend_history(
+        days: int = Query(default=7, ge=1, le=365), symbol: str = "NIFTY"
+    ) -> dict[str, object]:
         raw_items = _load_json_history(cfg.processed_data_dir / "trends", days=days)
         flattened: list[dict[str, object]] = []
         for item in reversed(raw_items):
@@ -609,14 +611,37 @@ def create_app(
         buf = io.StringIO()
         if type == "trend":
             rows = (await api_trend_history(days=days, symbol=symbol))["history"]
-            fieldnames = ["date", "symbol", "trend", "confidence", "ema20", "ema50", "rsi14", "atr14", "adx14", "macd_histogram"]
+            fieldnames = [
+                "date",
+                "symbol",
+                "trend",
+                "confidence",
+                "ema20",
+                "ema50",
+                "rsi14",
+                "atr14",
+                "adx14",
+                "macd_histogram",
+            ]
         elif type == "sentiment":
             rows = (await api_sentiment_history(days=days))["history"]
             fieldnames = ["date", "overall_sentiment", "overall_score", "article_count", "vs_yesterday"]
         else:
             reader = TradeReader(cfg.lvtrade_db_path)
             rows = reader.get_recent_trades(days=days)
-            fieldnames = ["id", "symbol", "side", "strategy_name", "qty", "entry_price", "exit_price", "gross_pnl", "charges", "net_pnl", "status"]
+            fieldnames = [
+                "id",
+                "symbol",
+                "side",
+                "strategy_name",
+                "qty",
+                "entry_price",
+                "exit_price",
+                "gross_pnl",
+                "charges",
+                "net_pnl",
+                "status",
+            ]
 
         writer = csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()

@@ -12,7 +12,7 @@ def _ewma_volatility(returns: np.ndarray, lam: float = 0.94, periods_per_year: i
         return 0.0
     var = float(np.var(returns, ddof=1))
     for ret in returns:
-        var = lam * var + (1.0 - lam) * float(ret ** 2)
+        var = lam * var + (1.0 - lam) * float(ret**2)
     return float(np.sqrt(max(var, 0.0) * periods_per_year))
 
 

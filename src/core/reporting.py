@@ -23,8 +23,7 @@ def ascii_equity_curve(values: list[float], width: int = 24) -> str:
     if span <= 1e-9:
         return "=" * len(sampled)
     return "".join(
-        blocks[min(len(blocks) - 1, max(0, int(((v - lo) / span) * (len(blocks) - 1))))]
-        for v in sampled
+        blocks[min(len(blocks) - 1, max(0, int(((v - lo) / span) * (len(blocks) - 1))))] for v in sampled
     )
 
 
@@ -96,7 +95,9 @@ def render_daily_report_markdown(
         )
         by_strat = historical_stats.get("by_strategy") or {}
         if by_strat:
-            lines.extend(["", "| Strategy | Trades | Win Rate | Avg P&L | Total P&L |", "|---|---:|---:|---:|---:|"])
+            lines.extend(
+                ["", "| Strategy | Trades | Win Rate | Avg P&L | Total P&L |", "|---|---:|---:|---:|---:|"]
+            )
             for strat_name, s in by_strat.items():
                 lines.append(
                     f"| {strat_name} | {s.get('total_trades', 0)} | {float(s.get('win_rate', 0.0)):.1%} "

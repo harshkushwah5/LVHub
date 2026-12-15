@@ -55,10 +55,9 @@ class ApiCostTracker:
     def estimated_cost(self) -> float:
         """Estimated USD cost for Tavily calls and OpenAI gpt-4o-mini tokens."""
         tavily_cost = self.tavily_calls * self.tavily_cost_per_call
-        openai_cost = (
-            (self.openai_prompt_tokens / 1000.0) * self.openai_input_cost_per_1k
-            + (self.openai_completion_tokens / 1000.0) * self.openai_output_cost_per_1k
-        )
+        openai_cost = (self.openai_prompt_tokens / 1000.0) * self.openai_input_cost_per_1k + (
+            self.openai_completion_tokens / 1000.0
+        ) * self.openai_output_cost_per_1k
         return round(tavily_cost + openai_cost, 6)
 
     def summary(self) -> dict[str, Any]:

@@ -146,8 +146,10 @@ async def run_daily_job(
     )
 
     ended_at = datetime.now(IST)
-    overall_status = "success" if result is not None and not result.get("errors") else (
-        "partial" if result is not None else "failed"
+    overall_status = (
+        "success"
+        if result is not None and not result.get("errors")
+        else ("partial" if result is not None else "failed")
     )
 
     if result is not None:
@@ -189,11 +191,7 @@ async def run_scheduled_research_v2(
 
     manager = ResearchManagerV2(settings=resolved)
     res = await manager.run_daily_research(target_date=current.date().isoformat())
-    resolved_state = (
-        Path(state_path)
-        if state_path
-        else resolved.processed_data_dir / "scheduler_state.json"
-    )
+    resolved_state = Path(state_path) if state_path else resolved.processed_data_dir / "scheduler_state.json"
     save_scheduler_state(
         {
             "last_run_at": current.isoformat(),
@@ -218,11 +216,7 @@ def check_research_health(
         return {"healthy": True, "reason": "weekend_or_holiday"}
 
     today_str = current.date().isoformat()
-    resolved_state = (
-        Path(state_path)
-        if state_path
-        else resolved.processed_data_dir / "scheduler_state.json"
-    )
+    resolved_state = Path(state_path) if state_path else resolved.processed_data_dir / "scheduler_state.json"
     ran_today = False
     if resolved_state.is_file():
         try:
@@ -302,7 +296,9 @@ async def start_scheduler_loop(
     try:
         while max_runs is None or runs < max_runs:
             delay = seconds_until_next_run(hour=hour, minute=minute)
-            logger.info("Next scheduled LVHub research run in %.1f seconds (%02d:%02d IST).", delay, hour, minute)
+            logger.info(
+                "Next scheduled LVHub research run in %.1f seconds (%02d:%02d IST).", delay, hour, minute
+            )
             await asyncio.sleep(delay)
             await run_daily_job(resolved)
             runs += 1

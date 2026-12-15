@@ -156,7 +156,9 @@ class AngelOneFetcher:
 
         candles = self._normalize_candles(raw_resp)
         if not candles:
-            logger.warning("No candles returned for %s on %s (market closed or missing data).", sym_key, date_str)
+            logger.warning(
+                "No candles returned for %s on %s (market closed or missing data).", sym_key, date_str
+            )
             return {
                 "symbol": sym_key,
                 "status": "no_data",

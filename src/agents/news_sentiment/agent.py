@@ -62,7 +62,9 @@ class NewsSentimentAgentV2:
     ) -> dict[str, Any]:
         """Run the full news -> score -> filter -> aggregate pipeline and persist JSON."""
         date_str = target_date or datetime.now(UTC).date().isoformat()
-        raw_articles = list(articles) if articles is not None else load_news_data(date_str, base_dir=self.raw_news_dir)
+        raw_articles = (
+            list(articles) if articles is not None else load_news_data(date_str, base_dir=self.raw_news_dir)
+        )
 
         if not raw_articles and self.tavily_client is not None:
             try:

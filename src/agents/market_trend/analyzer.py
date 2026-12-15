@@ -182,9 +182,7 @@ def analyze_sector_rotation(
         midpoint = max(1, len(ordered) // 2)
         leading = ordered[:midpoint]
         lagging = [s for s in ordered[midpoint:] if s not in leading] or ordered[-1:]
-    summary = (
-        f"Leading: {', '.join(leading)} | Lagging: {', '.join(lagging)}"
-    )
+    summary = f"Leading: {', '.join(leading)} | Lagging: {', '.join(lagging)}"
     return SectorReport(
         date=end_str,
         leading_sectors=leading,

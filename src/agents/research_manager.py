@@ -72,9 +72,13 @@ class ResearchManager(TrackedComponent):
 
         # Six specialized agents reporting directly to ResearchManager (coordinators removed)
         self.market_trend_agent = MarketTrendAgent(health_monitor, audit_analyzer)
-        self.news_sentiment_agent = NewsSentimentAgent(health_monitor, audit_analyzer, tavily_client=tavily_client)
+        self.news_sentiment_agent = NewsSentimentAgent(
+            health_monitor, audit_analyzer, tavily_client=tavily_client
+        )
         self.historical_data_agent = HistoricalDataAgent(health_monitor, audit_analyzer, shared_core)
-        self.strategy_testing_agent = StrategyTestingAgent(health_monitor, audit_analyzer, shared_core=shared_core)
+        self.strategy_testing_agent = StrategyTestingAgent(
+            health_monitor, audit_analyzer, shared_core=shared_core
+        )
         self.risk_agent = RiskAgent(health_monitor, audit_analyzer)
         self.trade_analysis_agent = TradeAnalysisAgent(health_monitor, audit_analyzer, shared_core)
 
@@ -213,7 +217,9 @@ class ResearchManager(TrackedComponent):
             ]
             all_risks = [*sent_warnings, *quality_status.blocking_reasons, *risk_warnings]
             if gate_record.research_only_fallback:
-                all_risks.append("ReleaseGate blocked recommendation due to Data Quality failure (research-only).")
+                all_risks.append(
+                    "ReleaseGate blocked recommendation due to Data Quality failure (research-only)."
+                )
 
             health_snap = self.health_monitor.snapshot()
             summary = CombinedResearchSummary(
@@ -243,7 +249,9 @@ class ResearchManager(TrackedComponent):
                     "shared_core.execution_feedback",
                 ],
                 fn=_orchestrate,
-                summary_fn=lambda s: f"symbol={s.symbol}, action={s.recommendations[0].action.value}, gate={s.release_gate.human_approval_status.value}",
+                summary_fn=lambda s: (
+                    f"symbol={s.symbol}, action={s.recommendations[0].action.value}, gate={s.release_gate.human_approval_status.value}"
+                ),
             )
             checkpoint.status = "completed"
             checkpoint.updated_at = utc_now()

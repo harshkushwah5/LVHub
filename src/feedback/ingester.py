@@ -70,9 +70,7 @@ class FeedbackIngester:
                 """
             )
 
-    async def read_lvtrade_executed_trades(
-        self, db_path: str | Path | None = None
-    ) -> list[dict[str, Any]]:
+    async def read_lvtrade_executed_trades(self, db_path: str | Path | None = None) -> list[dict[str, Any]]:
         """Read executed trades from LVTrade DB strictly in read-only mode."""
         reader = TradeReader(db_path) if db_path is not None else self.trade_reader
         if reader is None:
@@ -124,13 +122,13 @@ class FeedbackIngester:
             actual_pnl = float(trade.get("actual_pnl", trade.get("net_pnl", 0.0)))
             ref_entry = rec_entry if rec_entry > 0 else actual_entry
             slippage = round(actual_entry - ref_entry, 4)
-            slippage_bps = round(((actual_entry - ref_entry) / ref_entry) * 10_000.0, 2) if ref_entry > 0 else 0.0
+            slippage_bps = (
+                round(((actual_entry - ref_entry) / ref_entry) * 10_000.0, 2) if ref_entry > 0 else 0.0
+            )
 
             exec_dt = _parse_iso(trade.get("entry_time")) or datetime.now(UTC)
             latency_sec = (
-                max(0.0, round((exec_dt - rec_time).total_seconds(), 2))
-                if rec_time is not None
-                else 0.0
+                max(0.0, round((exec_dt - rec_time).total_seconds(), 2)) if rec_time is not None else 0.0
             )
 
             reconciled.append(
@@ -202,7 +200,9 @@ class FeedbackIngester:
             trades = []
 
         total_trades = len(trades)
-        filled_count = sum(1 for t in trades if str(t.get("status", "")).lower() not in ("rejected", "cancelled"))
+        filled_count = sum(
+            1 for t in trades if str(t.get("status", "")).lower() not in ("rejected", "cancelled")
+        )
         fills_accuracy = round(filled_count / total_trades, 4) if total_trades > 0 else 1.0
 
         slippages: list[float] = []

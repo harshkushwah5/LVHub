@@ -88,9 +88,7 @@ def _build_runtime(
         event_bus=bus,
         tavily_client=tavily,
     )
-    historical_agent = HistoricalDataAgent(
-        monitor, audit, core, lvtrade_db_path=cfg.lvtrade_db_path
-    )
+    historical_agent = HistoricalDataAgent(monitor, audit, core, lvtrade_db_path=cfg.lvtrade_db_path)
     strategy_agent = StrategyTestingAgent(monitor, audit, shared_core=core)
     news_agent = NewsSentimentAgent(
         monitor, audit, tavily_client=tavily, openai_summarizer=summarizer, shared_core=core
@@ -145,10 +143,7 @@ async def run_strategy_cmd(
         "symbol": comparison["symbol"],
         "strategies_tested": comparison["strategies_tested"],
         "best_strategy": comparison["best_strategy"],
-        "rankings": [
-            {k: v for k, v in r.items() if k != "equity_curve"}
-            for r in comparison["rankings"]
-        ],
+        "rankings": [{k: v for k, v in r.items() if k != "equity_curve"} for r in comparison["rankings"]],
         "comparison_md": str(md_path),
         "comparison_csv": str(csv_path),
     }
@@ -173,8 +168,7 @@ async def run_tavily_cmd(
         "query": query,
         "raw_file": str(raw_path),
         "results": [
-            {"title": item.title, "source": item.source, "summary": item.body[:240]}
-            for item in items[:3]
+            {"title": item.title, "source": item.source, "summary": item.body[:240]} for item in items[:3]
         ],
     }
 
@@ -265,7 +259,8 @@ async def run_all_cmd(
             {
                 "recommendation_id": gate_record.recommendation.recommendation_id,
                 "symbol": symbol,
-                "strategy_name": strategy_comp.get("best_strategy") or gate_record.recommendation.strategy_name,
+                "strategy_name": strategy_comp.get("best_strategy")
+                or gate_record.recommendation.strategy_name,
                 "recommended_entry": float(bars[-1].close),
                 "recommended_at": gate_record.created_at.isoformat(),
             }
@@ -433,7 +428,9 @@ def brief_cmd(cfg: Settings) -> dict[str, Any]:
     return json.loads(latest_path.read_text(encoding="utf-8"))
 
 
-def gate_cmd(cfg: Settings, action: str = "status", brief_id: str | None = None, reason: str = "") -> dict[str, Any]:
+def gate_cmd(
+    cfg: Settings, action: str = "status", brief_id: str | None = None, reason: str = ""
+) -> dict[str, Any]:
     """Inspect or act on ReleaseGateV2 status."""
     gate = ReleaseGateV2(
         raw_market_dir=cfg.data_dir / "raw" / "market",
@@ -472,7 +469,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_trend = sub.add_parser("trend", help="Run Market Trend Agent v2 on real market data")
     p_trend.add_argument("--symbol", default="NIFTY", help="Index/stock symbol (default: NIFTY)")
-    p_trend.add_argument("--all", action="store_true", dest="run_all", help="Analyze all symbols and sector rotation")
+    p_trend.add_argument(
+        "--all", action="store_true", dest="run_all", help="Analyze all symbols and sector rotation"
+    )
 
     p_sent = sub.add_parser("sentiment", help="Run News & Sentiment Agent v2")
     p_sent.add_argument("--verbose", action="store_true", help="Include all scored articles in output")

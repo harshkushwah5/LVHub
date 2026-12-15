@@ -78,9 +78,7 @@ def test_angel_fetcher_rate_limiting_and_mock_candles(tmp_path: Path) -> None:
         sleep_fn=_sleep,
         clock_fn=_clock,
     )
-    res = asyncio.run(
-        fetcher.fetch_indices(symbols=["NIFTY", "BANKNIFTY", "IT"], target_date="2026-12-16")
-    )
+    res = asyncio.run(fetcher.fetch_indices(symbols=["NIFTY", "BANKNIFTY", "IT"], target_date="2026-12-16"))
     assert res["fetched_count"] == 3
     assert res["errors"] == []
     # 3 sequential requests with 1.0s min_interval -> at least 2 throttle sleeps of 1.0s
@@ -100,13 +98,31 @@ def test_storage_layer_range_and_freshness(tmp_path: Path) -> None:
     save_market_data(
         "NIFTY",
         "2026-12-14",
-        [{"timestamp": "2026-12-14T15:30:00", "open": 100, "high": 105, "low": 99, "close": 104, "volume": 10}],
+        [
+            {
+                "timestamp": "2026-12-14T15:30:00",
+                "open": 100,
+                "high": 105,
+                "low": 99,
+                "close": 104,
+                "volume": 10,
+            }
+        ],
         base_dir=market_dir,
     )
     save_market_data(
         "NIFTY",
         "2026-12-15",
-        [{"timestamp": "2026-12-15T15:30:00", "open": 104, "high": 108, "low": 103, "close": 107, "volume": 12}],
+        [
+            {
+                "timestamp": "2026-12-15T15:30:00",
+                "open": 104,
+                "high": 108,
+                "low": 103,
+                "close": 107,
+                "volume": 12,
+            }
+        ],
         base_dir=market_dir,
     )
     combined = load_market_data("NIFTY", ("2026-12-14", "2026-12-15"), base_dir=market_dir)

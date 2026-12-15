@@ -53,9 +53,7 @@ class OpenAISummarizer:
     ) -> str:
         """Send a summarization prompt to OpenAI and return the trimmed response text."""
         if self.calls_made >= self.max_calls_per_run:
-            raise OpenAIRateLimitError(
-                f"OpenAI rate limit reached ({self.max_calls_per_run} calls per run)"
-            )
+            raise OpenAIRateLimitError(f"OpenAI rate limit reached ({self.max_calls_per_run} calls per run)")
         client = self._get_client()
         response = await client.chat.completions.create(
             model=self.model,
@@ -88,9 +86,7 @@ class OpenAISummarizer:
         if not items:
             return f"No news items available to summarize for {symbol.upper()}."
 
-        headlines = "\n".join(
-            f"- [{item.source}] {item.title}: {item.body[:240]}" for item in items[:12]
-        )
+        headlines = "\n".join(f"- [{item.source}] {item.title}: {item.body[:240]}" for item in items[:12])
         system_prompt = (
             "You are a concise quantitative market research analyst. "
             "Summarize key catalysts and sentiment drivers without inventing facts."
@@ -119,11 +115,7 @@ class OpenAISummarizer:
             "You are a risk-aware trading research assistant. "
             "Produce a brief 2-3 sentence executive summary highlighting edge and key risks."
         )
-        user_prompt = (
-            f"Symbol: {symbol.upper()}\n"
-            f"Findings:\n{findings_block}\n"
-            f"Risks:\n{risks_block}"
-        )
+        user_prompt = f"Symbol: {symbol.upper()}\nFindings:\n{findings_block}\nRisks:\n{risks_block}"
         return await self.summarize_text(
             system_prompt=system_prompt,
             user_prompt=user_prompt,

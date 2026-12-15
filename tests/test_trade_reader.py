@@ -45,7 +45,20 @@ def _create_sample_trades_db(db_path: Path) -> None:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
-                ("ema_cross", "RELIANCE", "BUY", 10, 2500.0, 2550.0, 500.0, 20.0, 480.0, "closed", t1_in, t1_out),
+                (
+                    "ema_cross",
+                    "RELIANCE",
+                    "BUY",
+                    10,
+                    2500.0,
+                    2550.0,
+                    500.0,
+                    20.0,
+                    480.0,
+                    "closed",
+                    t1_in,
+                    t1_out,
+                ),
                 ("donchian", "TCS", "BUY", 5, 4000.0, 3960.0, -200.0, 15.0, -215.0, "closed", t2_in, t2_out),
                 ("ema_cross", "INFY", "BUY", 10, 1800.0, 0.0, 0.0, 0.0, 0.0, "open", t3_in, None),
                 ("ema_cross", "SBIN", "BUY", 20, 800.0, 810.0, 200.0, 10.0, 190.0, "closed", old_in, old_in),

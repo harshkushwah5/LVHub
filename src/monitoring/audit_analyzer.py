@@ -60,7 +60,9 @@ class LogAuditAnalyzer:
         if anomalies:
             recommendations.append("Review flagged actors in User Portal and inspect latency/error traces.")
         else:
-            recommendations.append("All audited actors operating within nominal latency and reliability bounds.")
+            recommendations.append(
+                "All audited actors operating within nominal latency and reliability bounds."
+            )
 
         return AuditInsight(
             total_events=total,

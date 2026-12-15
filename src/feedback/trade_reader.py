@@ -56,7 +56,11 @@ class TradeReader:
             "symbol": str(d.get("symbol") or "").upper(),
             "side": str(d.get("side") or "BUY").upper(),
             "strategy_name": str(
-                d.get("strategy_name") or d.get("strategy_id") or d.get("strategy") or d.get("mode") or "default"
+                d.get("strategy_name")
+                or d.get("strategy_id")
+                or d.get("strategy")
+                or d.get("mode")
+                or "default"
             ),
             "qty": float(d.get("qty") or 0.0),
             "entry_price": entry_price,
@@ -77,8 +81,7 @@ class TradeReader:
         cutoff = (now or datetime.now(UTC)) - timedelta(days=days)
         try:
             tables = {
-                r[0]
-                for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             }
             if "trades" not in tables:
                 return []
@@ -103,8 +106,7 @@ class TradeReader:
             return []
         try:
             tables = {
-                r[0]
-                for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             }
             if "trades" not in tables:
                 return []
