@@ -436,7 +436,9 @@ func (a *OptionsChainAgent) Run(ctx context.Context) (*AgentReport, error) {
 		if a.store != nil {
 			prevSnap, _ = a.store.GetLatestOptionsSnapshot(ctx, sym)
 			pcrHist, _ = a.store.GetPCRHistory(ctx, sym, 5)
-			ivHist, _ = a.store.GetIVHistory(ctx, sym, 20)
+			ivHist, _ = a.store.GetHistoricalIVSeries(ctx, sym, 100)
+			liveIV, _ := a.store.GetIVHistory(ctx, sym, 20)
+			ivHist = append(ivHist, liveIV...)
 			for _, oq := range quotes {
 				_, _ = a.store.InsertOptionsSnapshot(ctx, BuildOptionsSnapshot(sym, expDate, oq))
 			}

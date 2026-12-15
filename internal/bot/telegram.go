@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/harshkushwah5/LVHub/internal/audit"
+	"github.com/harshkushwah5/LVHub/internal/backfill"
 	"github.com/harshkushwah5/LVHub/internal/clients"
 	"github.com/harshkushwah5/LVHub/internal/composer"
 	"github.com/harshkushwah5/LVHub/internal/greeks"
@@ -45,6 +46,7 @@ type Bot struct {
 	composer       *composer.Composer
 	promoter       *composer.Promoter
 	autoPromoter   *composer.AutoPromoter
+	angel          *clients.AngelClient
 	mu             sync.Mutex
 	challenges     map[int64]killswitchChallenge
 }
@@ -102,6 +104,11 @@ func (b *Bot) AttachComposer(c *composer.Composer, p *composer.Promoter) {
 // AttachComposerAuto attaches AutoPromoter for /confirm_promote.
 func (b *Bot) AttachComposerAuto(ap *composer.AutoPromoter) {
 	b.autoPromoter = ap
+}
+
+// AttachAngel attaches AngelClient for /backfill_run.
+func (b *Bot) AttachAngel(angel *clients.AngelClient) {
+	b.angel = angel
 }
 
 // SetBacktestRunner attaches a callback for /backtest <strategy>.
@@ -168,7 +175,7 @@ func isDestructiveTelegramCmd(text string) bool {
 	}
 	cmd := strings.ToLower(strings.TrimPrefix(parts[0], "/"))
 	switch cmd {
-	case "stop", "paper_close", "retire", "promote", "confirm_promote":
+	case "stop", "paper_close", "retire", "promote", "confirm_promote", "backfill_run", "backfill_iv":
 		return true
 	case "composer":
 		return len(parts) >= 2 && !strings.EqualFold(parts[1], "status")
@@ -883,6 +890,73 @@ func (b *Bot) HandleCommandForChat(ctx context.Context, chatID int64, text strin
 				a.StrategyID, a.TrainWinRate*100, a.RecentWinRate*100, a.DivergencePct*100, a.ActionTaken))
 		}
 		return sb.String()
+
+	case "backfill_status":
+		if b.store == nil {
+			return "Backfill status unavailable"
+		}
+		jobs, err := b.store.ListBackfillJobs(ctx, "all")
+		if err != nil || len(jobs) == 0 {
+			return "No backfill jobs recorded."
+		}
+		var sb strings.Builder
+		sb.WriteString("Backfill Jobs:\n")
+		for i, j := range jobs {
+			if i >= 10 {
+				break
+			}
+			sb.WriteString(fmt.Sprintf("- #%d %s %s/%s [%s] stored=%d\n", j.ID, j.JobType, j.Symbol, j.Timeframe, j.Status, j.RowsStored))
+		}
+		return sb.String()
+
+	case "backfill_run":
+		if b.store == nil {
+			return "Backfill unavailable"
+		}
+		days := 180
+		to := time.Now().UTC()
+		sched := backfill.NewScheduler(b.store, b.angel, nil, zerolog.Nop())
+		if len(parts) >= 2 && strings.ToLower(parts[1]) == "candles" && len(parts) >= 4 {
+			sym := strings.ToUpper(parts[2])
+			tf := strings.ToUpper(parts[3])
+			if tf == "5M" {
+				tf = "FIVE_MINUTE"
+			} else if tf == "15M" {
+				tf = "FIFTEEN_MINUTE"
+			} else if tf == "1D" {
+				tf = "ONE_DAY"
+			}
+			if len(parts) >= 5 {
+				if d, err := strconv.Atoi(parts[4]); err == nil && d > 0 {
+					days = d
+				}
+			}
+			_, _ = sched.EnqueueJob(ctx, "candles", sym, tf, to.AddDate(0, 0, -days), to)
+		} else {
+			if len(parts) >= 3 {
+				if d, err := strconv.Atoi(parts[2]); err == nil && d > 0 {
+					days = d
+				}
+			}
+			from := to.AddDate(0, 0, -days)
+			_, _ = sched.EnqueueJob(ctx, "candles", "NIFTY", "ONE_DAY", from, to)
+			_, _ = sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "ONE_DAY", from, to)
+			_, _ = sched.EnqueueJob(ctx, "vix", "INDIAVIX", "ONE_DAY", from, to)
+			_, _ = sched.EnqueueJob(ctx, "bhavcopy", "", "DAILY_EOD", from, to)
+		}
+		go func() { _ = sched.RunPending(context.Background()) }()
+		return fmt.Sprintf("Enqueued backfill (%dd) in background.", days)
+
+	case "backfill_iv":
+		if b.store == nil {
+			return "Backfill IV unavailable"
+		}
+		ivc := backfill.NewIVComputer(b.store, zerolog.Nop())
+		n, err := ivc.ComputeMissingIV(ctx)
+		if err != nil {
+			return "IV compute failed: " + err.Error()
+		}
+		return fmt.Sprintf("Computed implied volatility for %d EOD option rows.", n)
 
 	default:
 		return "Commands: /status, /signals, /pnl, /options <symbol>, /options_signals, /options_trades, /options_perf <symbol> [days], /learn, /sectors, /breadth, /backtest <strategy>, /watch"

@@ -109,6 +109,15 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/composer/overfit-alerts", h.GetComposerOverfitAlerts)
 	api.Get("/composer/health", h.GetComposerHealth)
 	app.Get("/composer", h.GetComposerDashboard)
+
+	// Week 4 Day 6: Historical Backfill & Query APIs
+	api.Get("/backfill/jobs", h.GetBackfillJobs)
+	api.Get("/backfill/jobs/:id", h.GetBackfillJobByID)
+	api.Post("/backfill/jobs", adminMW, h.PostBackfillJob)
+	api.Post("/backfill/jobs/:id/retry", adminMW, h.PostBackfillJobRetry)
+	api.Get("/historical/candles", h.GetHistoricalCandles)
+	api.Get("/historical/options", h.GetHistoricalOptions)
+	api.Get("/historical/vix", h.GetHistoricalVIX)
 	api.Get("/reports/daily", h.GetDailyReport)
 	api.Get("/reports/weekly", h.GetWeeklyReports)
 	api.Get("/export/trades", h.ExportTradesCSV)

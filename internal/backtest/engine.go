@@ -9,6 +9,7 @@ import (
 
 	"github.com/harshkushwah5/LVHub/internal/agents"
 	"github.com/harshkushwah5/LVHub/internal/clients"
+	"github.com/harshkushwah5/LVHub/internal/storage"
 )
 
 // BacktestConfig configures a walk-forward backtest run.
@@ -50,6 +51,7 @@ type BacktestResult struct {
 // BacktestEngine runs 70/30 walk-forward validation on historical candles.
 type BacktestEngine struct {
 	angel *clients.AngelClient
+	store *storage.Store
 	log   zerolog.Logger
 }
 
@@ -58,7 +60,12 @@ func NewBacktestEngine(angel *clients.AngelClient, log zerolog.Logger) *Backtest
 	return &BacktestEngine{angel: angel, log: log}
 }
 
-// Run executes walk-forward backtesting on historical candles fetched from Angel.
+// AttachStore attaches PostgreSQL storage so BacktestEngine prefers historical_candles.
+func (e *BacktestEngine) AttachStore(store *storage.Store) {
+	e.store = store
+}
+
+// Run executes walk-forward backtesting, preferring historical_candles before Angel API.
 func (e *BacktestEngine) Run(ctx context.Context, cfg BacktestConfig) (BacktestResult, error) {
 	tok := clients.AngelSymbolTokens[cfg.Symbol]
 	if tok == "" {
@@ -67,6 +74,17 @@ func (e *BacktestEngine) Run(ctx context.Context, cfg BacktestConfig) (BacktestR
 	tf := cfg.Timeframe
 	if tf == "" {
 		tf = "FIVE_MINUTE"
+	}
+	if e.store != nil {
+		if hBars, err := e.store.GetHistoricalCandles(ctx, cfg.Symbol, tf, cfg.StartDate, cfg.EndDate); err == nil && len(hBars) >= 30 {
+			candles := make([]clients.Candle, len(hBars))
+			for i, b := range hBars {
+				candles[i] = clients.Candle{
+					Timestamp: b.BarTime, Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume,
+				}
+			}
+			return e.RunOnCandles(cfg, candles), nil
+		}
 	}
 	candles, err := e.angel.GetHistoricalCandles(ctx, "NSE", cfg.Symbol, tok, tf, cfg.StartDate, cfg.EndDate)
 	if err != nil {

@@ -31,6 +31,10 @@ func TestWeek4OptionsEndpoints(t *testing.T) {
 		"/api/composer/overfit-alerts?limit=20",
 		"/api/composer/health",
 		"/composer",
+		"/api/backfill/jobs?status=all",
+		"/api/historical/candles?symbol=NIFTY&tf=ONE_DAY",
+		"/api/historical/options?symbol=NIFTY",
+		"/api/historical/vix",
 	}
 	for _, path := range routes {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
