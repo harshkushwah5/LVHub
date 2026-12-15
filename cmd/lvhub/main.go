@@ -24,11 +24,14 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/eventbus"
 	"github.com/harshkushwah5/LVHub/internal/exit"
 	"github.com/harshkushwah5/LVHub/internal/gate"
+	"github.com/harshkushwah5/LVHub/internal/learning"
 	"github.com/harshkushwah5/LVHub/internal/manager"
 	"github.com/harshkushwah5/LVHub/internal/realtime"
 	"github.com/harshkushwah5/LVHub/internal/reports"
 	"github.com/harshkushwah5/LVHub/internal/risk"
+	"github.com/harshkushwah5/LVHub/internal/session"
 	"github.com/harshkushwah5/LVHub/internal/storage"
+	"github.com/harshkushwah5/LVHub/internal/timeframe"
 )
 
 func main() {
@@ -115,17 +118,39 @@ func main() {
 	oiMon := realtime.NewOIMonitor(angelClient, bus, store, []string{"NIFTY", "BANKNIFTY"}, 0.15, 5*time.Minute, log.Logger)
 	smartExit := exit.New(angelClient, store, bus, log.Logger)
 	vixAn := correlation.NewVIXAnalyzer(bus)
+	mtfAnalyzer := timeframe.NewMTFAnalyzer(angelClient, store, log.Logger)
+	corrEngine := correlation.NewCorrelationEngine(angelClient, store, bus, log.Logger)
+	profiler := session.NewSessionProfiler(store, log.Logger)
+	patternTracker := learning.NewPatternTracker(store, log.Logger)
+	paramTuner := learning.NewParamTuner(store, log.Logger)
+	abTester := learning.NewABTester(store, paramTuner, log.Logger)
+	selfOpt := learning.NewSelfOptimizer(patternTracker, paramTuner, abTester, tgClient, cfg.TelegramChatID, store, log.Logger)
 	dailyRpt := reports.NewDailyGenerator(store, tgClient, cfg.TelegramChatID, log.Logger)
 	weeklyRpt := reports.NewWeeklyGenerator(store, tgClient, cfg.TelegramChatID, log.Logger)
+
+	mgr.AttachMTF(mtfAnalyzer)
 
 	go priceFeed.Start(ctx)
 	go oiMon.Start(ctx)
 	go smartExit.StartTickListener(ctx, bus)
 	go func() {
+		mtfTicker := time.NewTicker(5 * time.Minute)
+		defer mtfTicker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-mtfTicker.C:
+				_, _ = mtfAnalyzer.Analyze(ctx, "NIFTY", clients.AngelSymbolTokens["NIFTY"])
+				_, _ = mtfAnalyzer.Analyze(ctx, "BANKNIFTY", clients.AngelSymbolTokens["BANKNIFTY"])
+			}
+		}
+	}()
+	go func() {
 		ist, _ := time.LoadLocation("Asia/Kolkata")
 		t := time.NewTicker(1 * time.Minute)
 		defer t.Stop()
-		var lastDaily, lastWeekly string
+		var lastDaily, lastSession, lastCorr, lastWeekly string
 		for {
 			select {
 			case <-ctx.Done():
@@ -133,9 +158,19 @@ func main() {
 			case now := <-t.C:
 				loc := now.In(ist)
 				dayKey := loc.Format("2006-01-02")
-				if loc.Weekday() >= time.Monday && loc.Weekday() <= time.Friday && loc.Hour() == 15 && loc.Minute() == 45 && lastDaily != dayKey {
+				isWeekday := loc.Weekday() >= time.Monday && loc.Weekday() <= time.Friday
+				if isWeekday && loc.Hour() == 15 && loc.Minute() == 45 && lastDaily != dayKey {
 					lastDaily = dayKey
 					_, _ = dailyRpt.Generate(ctx, loc)
+					_ = selfOpt.RunDailyCycle(ctx)
+				}
+				if isWeekday && loc.Hour() == 15 && loc.Minute() == 50 && lastSession != dayKey {
+					lastSession = dayKey
+					_ = profiler.AggregateToday(ctx)
+				}
+				if isWeekday && loc.Hour() == 16 && loc.Minute() == 0 && lastCorr != dayKey {
+					lastCorr = dayKey
+					_, _ = corrEngine.ComputeDaily(ctx)
 				}
 				if loc.Weekday() == time.Friday && loc.Hour() == 16 && loc.Minute() == 0 && lastWeekly != dayKey {
 					lastWeekly = dayKey
@@ -162,3 +197,4 @@ func main() {
 		log.Error().Err(err).Msg("API server stopped")
 	}
 }
+

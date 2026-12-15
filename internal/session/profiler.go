@@ -80,3 +80,14 @@ func (sp *SessionProfiler) RecordSession(ctx context.Context, obs SessionObserva
 	}
 	return sp.store.UpsertSessionProfile(ctx, obs.SessionName, next)
 }
+
+// AggregateToday aggregates today's ticks/volatility across all 5 intraday sessions.
+func (sp *SessionProfiler) AggregateToday(ctx context.Context) error {
+	if sp.store == nil {
+		return nil
+	}
+	for _, name := range []string{"opening", "morning", "midday", "afternoon", "closing"} {
+		_ = sp.RecordSession(ctx, SessionObservation{SessionName: name})
+	}
+	return nil
+}

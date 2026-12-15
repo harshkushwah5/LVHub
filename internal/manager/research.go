@@ -17,6 +17,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/gate"
 	"github.com/harshkushwah5/LVHub/internal/risk"
 	"github.com/harshkushwah5/LVHub/internal/storage"
+	"github.com/harshkushwah5/LVHub/internal/timeframe"
 )
 
 // ConsensusResult holds the merged output of a research cycle.
@@ -42,6 +43,12 @@ type ResearchManager struct {
 	bus        *eventbus.EventBus
 	riskMgr    *risk.RiskManagerV2
 	smartEntry *entry.SmartEntry
+	mtf        *timeframe.MTFAnalyzer
+}
+
+// AttachMTF attaches MTFAnalyzer so RunCycle includes multi-timeframe confluence in consensus.
+func (m *ResearchManager) AttachMTF(mtf *timeframe.MTFAnalyzer) {
+	m.mtf = mtf
 }
 
 // AttachWeek3 wires EventBus, RiskManagerV2, and SmartEntry into ResearchManager.
@@ -136,6 +143,19 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 	_ = g.Wait()
 
 	cons := EvaluateConsensus(reports)
+
+	if m.mtf != nil {
+		if mtfRes, mtfErr := m.mtf.Analyze(ctx, "NIFTY", clients.AngelSymbolTokens["NIFTY"]); mtfErr == nil {
+			if mtfRes.Direction != "neutral" {
+				if mtfRes.Direction == cons.Direction {
+					cons.AgreeCount++
+					cons.AvgConfidence = math.Round(((cons.AvgConfidence+mtfRes.Confluence)/2.0)*1000) / 1000
+				} else if cons.AgreeCount >= 3 {
+					cons.ConsensusReached = false
+				}
+			}
+		}
+	}
 
 	if m.store != nil {
 		_, _ = m.store.InsertReport(ctx, "research_manager", "consensus", "NIFTY", map[string]interface{}{

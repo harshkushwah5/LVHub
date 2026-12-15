@@ -85,6 +85,11 @@ func (ce *CorrelationEngine) ComputeAndStore(ctx context.Context, series map[str
 	return out
 }
 
+// ComputeDaily fetches 60 daily closes for NIFTY, BANKNIFTY, and VIX and stores correlations.
+func (ce *CorrelationEngine) ComputeDaily(ctx context.Context) (map[string]float64, error) {
+	return ce.RunDaily(ctx)
+}
+
 // RunDaily fetches 60 daily closes for NIFTY, BANKNIFTY, and VIX and stores correlations.
 func (ce *CorrelationEngine) RunDaily(ctx context.Context) (map[string]float64, error) {
 	if ce.angel == nil {
