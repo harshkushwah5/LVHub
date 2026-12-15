@@ -186,6 +186,12 @@ func main() {
 
 	var comp *composer.Composer
 	var promoter *composer.Promoter
+	var autoSched *composer.AutoScheduler
+	var autoPromoter *composer.AutoPromoter
+	var attrEngine *composer.AttributionEngine
+	var overfitDet *composer.OverfitDetector
+	var rollbackMon *composer.RollbackMonitor
+	var costGuard *composer.CostGuard
 	if cfg.Composer.Enabled {
 		comp = composer.New(store, log.Logger)
 		comp.SetMaxActive(cfg.Composer.MaxActiveStrategies)
@@ -197,7 +203,44 @@ func main() {
 			cfg.Composer.MinEdgePctVsBaseline/100.0,
 			cfg.Composer.PValueThreshold,
 		)
+		sim := composer.NewSimilarityChecker(store, cfg.ComposerAutomation.SimilarityThreshold)
+		genetic := composer.NewGeneticEngine(comp, store, sim, log.Logger)
+		genetic.Configure(
+			cfg.ComposerAutomation.MaxChildrenPerWeek,
+			cfg.ComposerAutomation.MaxChildrenPerParentPerWeek,
+			cfg.ComposerAutomation.CrossoverProbability,
+		)
+		autoSched = composer.NewAutoScheduler(genetic, comp, promoter, store, store, log.Logger)
+		autoPromoter = composer.NewAutoPromoter(store, tgClient, cfg.TelegramChatID, store, auditLogger, log.Logger)
+		attrEngine = composer.NewAttributionEngine(store, log.Logger)
+		overfitDet = composer.NewOverfitDetector(store, cfg.ComposerAutomation.DivergenceThresholdPct/100.0, cfg.ComposerAutomation.MinTradesForOverfitCheck, log.Logger)
+		rollbackMon = composer.NewRollbackMonitor(store, tgClient, cfg.TelegramChatID, cfg.ComposerAutomation.MaxConsecutiveLosses, log.Logger)
+		costGuard = composer.NewCostGuard(cfg.ComposerAutomation.MaxCycleMs, cfg.ComposerAutomation.ThrottleDurationHours, log.Logger)
+
 		mgr.AttachComposer(comp, sb)
+		mgr.AttachCostGuard(costGuard)
+
+		log.Info().Bool("composer_automation", true).Bool("auto_promote_default", false).Msg("composer automation initialized")
+
+		go func() {
+			ch := bus.Subscribe(eventbus.EventTradeClosed, 100)
+			defer bus.Unsubscribe(eventbus.EventTradeClosed, ch)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case evt, ok := <-ch:
+					if !ok {
+						return
+					}
+					sid, _ := evt.Payload["strategy_id"].(int)
+					pnl, _ := evt.Payload["pnl"].(float64)
+					if sid > 0 {
+						rollbackMon.OnTradeClosed(ctx, sid, pnl)
+					}
+				}
+			}
+		}()
 	}
 
 	go priceFeed.Start(ctx)
@@ -220,7 +263,7 @@ func main() {
 		ist, _ := time.LoadLocation("Asia/Kolkata")
 		t := time.NewTicker(1 * time.Minute)
 		defer t.Stop()
-		var lastDaily, lastSession, lastCorr, lastWeekly, lastPromoter string
+		var lastDaily, lastSession, lastCorr, lastWeekly, lastPromoter, lastAttr, lastAutoGen, lastAutoProm, lastWeeklyGen, lastOverfit string
 		for {
 			select {
 			case <-ctx.Done():
@@ -252,6 +295,36 @@ func main() {
 						_ = promoter.Review(ctx)
 					}
 				}
+				if isWeekday && loc.Hour() == 15 && loc.Minute() == 55 && lastAttr != dayKey {
+					lastAttr = dayKey
+					if attrEngine != nil {
+						_ = attrEngine.RunDaily(ctx, loc)
+					}
+				}
+				if isWeekday && loc.Hour() == 16 && loc.Minute() == 10 && lastAutoGen != dayKey {
+					lastAutoGen = dayKey
+					if autoSched != nil {
+						_ = autoSched.DailyRun(ctx)
+					}
+				}
+				if isWeekday && loc.Hour() == 16 && loc.Minute() == 15 && lastAutoProm != dayKey {
+					lastAutoProm = dayKey
+					if autoPromoter != nil {
+						_ = autoPromoter.Review(ctx)
+					}
+				}
+				if loc.Weekday() == time.Sunday && loc.Hour() == 17 && loc.Minute() == 0 && lastWeeklyGen != dayKey {
+					lastWeeklyGen = dayKey
+					if autoSched != nil {
+						_ = autoSched.WeeklyRun(ctx)
+					}
+				}
+				if loc.Weekday() == time.Sunday && loc.Hour() == 17 && loc.Minute() == 30 && lastOverfit != dayKey {
+					lastOverfit = dayKey
+					if overfitDet != nil {
+						_ = overfitDet.Scan(ctx)
+					}
+				}
 			}
 		}
 	}()
@@ -261,6 +334,7 @@ func main() {
 	tgBot.AttachAudit(auditLogger)
 	tgBot.AttachPaper(paperTrader)
 	tgBot.AttachComposer(comp, promoter)
+	tgBot.AttachComposerAuto(autoPromoter)
 	go tgBot.Start(ctx)
 
 	var cfAccess *api.CFAccess
@@ -276,6 +350,7 @@ func main() {
 	h.AttachSecurity(cfg.ServiceAPIKey, cfg.AdminEmails, cfAccess, auditLogger)
 	h.AttachPaper(paperTrader)
 	h.AttachComposer(comp, promoter)
+	h.AttachComposerAuto(costGuard, cfg.ComposerAutomation.MaxChildrenPerWeek)
 	srv := api.NewServer(store, h)
 	go func() {
 		<-ctx.Done()

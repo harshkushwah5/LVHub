@@ -71,3 +71,24 @@ composer:
   min_edge_pct_vs_baseline: 5
   p_value_threshold: 0.05
   review_time_ist: "16:05"
+
+composer_automation:
+  genetic:
+    max_children_per_week: 20
+    max_children_per_parent_per_week: 3
+    crossover_probability: 0.70
+    similarity_threshold: 0.80
+  auto_promotion:
+    enabled_by_default: false
+    min_paper_trades: 200
+    min_edge_pct: 10
+    p_value_threshold: 0.01
+    min_consistent_weeks: 4
+  overfitting:
+    divergence_threshold_pct: 20
+    min_trades_for_check: 60
+  rollback:
+    max_consecutive_losses: 3
+  cost_guard:
+    max_cycle_ms: 5000
+    throttle_duration_hours: 1

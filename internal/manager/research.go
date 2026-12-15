@@ -50,6 +50,7 @@ type ResearchManager struct {
 	lvTradeBridgeEnabled bool
 	composer             *composer.Composer
 	stateBuilder         *composer.StateBuilder
+	costGuard            *composer.CostGuard
 }
 
 // AttachMTF attaches MTFAnalyzer so RunCycle includes multi-timeframe confluence in consensus.
@@ -66,6 +67,11 @@ func (m *ResearchManager) AttachPaperTrader(t *paper.Trader) {
 func (m *ResearchManager) AttachComposer(c *composer.Composer, sb *composer.StateBuilder) {
 	m.composer = c
 	m.stateBuilder = sb
+}
+
+// AttachCostGuard attaches a CostGuard to wrap composer evaluations.
+func (m *ResearchManager) AttachCostGuard(cg *composer.CostGuard) {
+	m.costGuard = cg
 }
 
 // SetLVTradeBridgeEnabled toggles forwarding approved signals to external LVTrade.
@@ -192,7 +198,14 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 
 	if m.composer != nil && m.stateBuilder != nil {
 		if state, stErr := m.stateBuilder.BuildFor(ctx, "NIFTY"); stErr == nil {
-			fired, _ := m.composer.EvaluateAll(ctx, state)
+			var fired []composer.FiredSignal
+			if m.costGuard != nil {
+				fired, _ = m.costGuard.Wrap(ctx, func() ([]composer.FiredSignal, error) {
+					return m.composer.EvaluateAll(ctx, state)
+				})
+			} else {
+				fired, _ = m.composer.EvaluateAll(ctx, state)
+			}
 			for _, fs := range fired {
 				cons.Signals = append(cons.Signals, agents.Signal{
 					Type:      "composer:" + fs.Spec.Name,

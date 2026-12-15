@@ -24,6 +24,13 @@ func TestWeek4OptionsEndpoints(t *testing.T) {
 		"/api/composer/strategies?status=all",
 		"/api/composer/leaderboard?days=30&min_trades=20",
 		"/api/composer/primitives",
+		"/api/composer/controls",
+		"/api/composer/attribution",
+		"/api/composer/hot-primitives?days=30",
+		"/api/composer/generations?limit=20",
+		"/api/composer/overfit-alerts?limit=20",
+		"/api/composer/health",
+		"/composer",
 	}
 	for _, path := range routes {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
