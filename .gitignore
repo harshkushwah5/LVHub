@@ -1,37 +1,23 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.egg-info/
-.venv/
-venv/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
+# Binaries
+lvhub
+lvhub.exe
+*.exe
 
-# Jupyter
-.ipynb_checkpoints/
-
-# Data & Models (keep directory placeholders)
-data/raw/*
-!data/raw/.gitkeep
-data/processed/*
-!data/processed/.gitkeep
-data/models/*
-!data/models/.gitkeep
-
-# Environment & Secrets
+# Secrets & Local Data
 .env
 .env.local
 *.pem
 *.key
+data/
 *.db
-data/feedback/*.db
-data/feedback/*.json
-data/metrics/
-data/pipeline_state.json
-data/pipeline.lock
-logs/
+
+# Legacy Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
 
 # IDE & OS
 .vscode/
