@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
+from src.agents.strategy.agent import StrategyTestingAgentV2
 from src.cli import run_all_cmd
 from src.core.config import Settings, get_settings
 from src.core.logging import configure_logging, get_logger
@@ -232,6 +233,18 @@ def check_research_health(
     return {"healthy": True, "ran_today": ran_today}
 
 
+def run_weekly_backtest(cfg: Settings | None = None, symbol: str = "NIFTY") -> dict[str, Any]:
+    """Run weekly 6-month strategy backtest comparison (Sundays 5:00 PM IST)."""
+    resolved = cfg or get_settings()
+    agent = StrategyTestingAgentV2(
+        raw_market_dir=Path(resolved.data_dir) / "raw" / "market",
+        processed_backtests_dir=resolved.processed_data_dir / "backtests",
+    )
+    res = agent.run_weekly_comparison(symbol=symbol)
+    logger.info("Weekly backtest completed for %s: best=%s", symbol, res.get("best_strategy"))
+    return res
+
+
 def create_apscheduler_if_available(
     cfg: Settings | None = None,
     hour: int = 16,
@@ -264,6 +277,13 @@ def create_apscheduler_if_available(
         trigger=CronTrigger(day_of_week="mon-fri", hour=17, minute=0, timezone=IST),
         kwargs={"cfg": cfg},
         id="lvhub_research_health_check",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        run_weekly_backtest,
+        trigger=CronTrigger(day_of_week="sun", hour=17, minute=0, timezone=IST),
+        kwargs={"cfg": cfg},
+        id="lvhub_weekly_backtest",
         replace_existing=True,
     )
     return scheduler
