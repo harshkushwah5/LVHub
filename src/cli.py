@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from src.agents.historical.agent import HistoricalDataAgent
 from src.agents.leaf_agents import NewsSentimentAgent
+from src.agents.market_trend.agent import MarketTrendAgentV2
 from src.agents.strategy.agent import StrategyTestingAgent
 from src.core.config import Settings, get_settings
 from src.core.cost_tracker import ApiCostTracker
@@ -378,6 +379,21 @@ def dashboard_cmd(cfg: Settings) -> dict[str, Any]:
     }
 
 
+def trend_cmd(
+    cfg: Settings,
+    symbol: str = "NIFTY",
+    run_all: bool = False,
+) -> dict[str, Any]:
+    """Run Market Trend Agent v2 on real stored market data."""
+    agent = MarketTrendAgentV2(
+        raw_market_dir=cfg.raw_data_dir / "market",
+        processed_trends_dir=cfg.processed_data_dir / "trends",
+    )
+    if run_all:
+        return agent.run_all(symbols=cfg.market_symbols)
+    return agent.run_for_symbol(symbol=symbol).to_dict()
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser for python -m src.cli."""
     parser = argparse.ArgumentParser(prog="lvhub", description="LVHub Research CLI Runner")
@@ -399,6 +415,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="Show agent health status")
     sub.add_parser("dashboard", help="Show health dashboard, API usage, DB sizes, and next run")
+
+    p_trend = sub.add_parser("trend", help="Run Market Trend Agent v2 on real market data")
+    p_trend.add_argument("--symbol", default="NIFTY", help="Index/stock symbol (default: NIFTY)")
+    p_trend.add_argument("--all", action="store_true", dest="run_all", help="Analyze all symbols and sector rotation")
     return parser
 
 
@@ -421,6 +441,8 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
         output = status_cmd(cfg)
     elif args.command == "dashboard":
         output = dashboard_cmd(cfg)
+    elif args.command == "trend":
+        output = trend_cmd(cfg, symbol=args.symbol, run_all=args.run_all)
     else:
         parser.print_help()
         return 1
