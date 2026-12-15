@@ -92,3 +92,10 @@ composer_automation:
   cost_guard:
     max_cycle_ms: 5000
     throttle_duration_hours: 1
+
+backfill:
+  default_lookback_days: 180
+  sleep_between_batches_ms: 500
+  sleep_between_bhavcopy_days_ms: 1000
+  iv_compute_batch_size: 1000
+  iv_newton_max_iter: 50

@@ -17,6 +17,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/agents"
 	"github.com/harshkushwah5/LVHub/internal/api"
 	"github.com/harshkushwah5/LVHub/internal/audit"
+	"github.com/harshkushwah5/LVHub/internal/backfill"
 	"github.com/harshkushwah5/LVHub/internal/bot"
 	"github.com/harshkushwah5/LVHub/internal/bridge"
 	"github.com/harshkushwah5/LVHub/internal/clients"
@@ -51,11 +52,13 @@ func main() {
 
 	subcmd := os.Args[1]
 	switch subcmd {
-	case "serve", "run", "migrate":
-		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
-		_ = fs.Parse(os.Args[2:])
+	case "serve", "run", "migrate", "backfill":
+		if subcmd != "backfill" {
+			fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
+			_ = fs.Parse(os.Args[2:])
+		}
 	default:
-		fmt.Println("Usage: lvhub <serve|run|migrate>")
+		fmt.Println("Usage: lvhub <serve|run|migrate|backfill>")
 		os.Exit(1)
 	}
 
@@ -115,6 +118,61 @@ func main() {
 	}
 
 	angelClient := clients.NewAngelClient(cfg.AngelAPIKey, cfg.AngelClientCode, cfg.AngelMPIN, cfg.AngelTOTPSecret, cfg.AngelBaseURL, nil)
+	if subcmd == "backfill" {
+		fs := flag.NewFlagSet("backfill", flag.ExitOnError)
+		jobType := fs.String("type", "all", "candles|bhavcopy|vix|sector|iv-compute|all")
+		symbol := fs.String("symbol", "NIFTY", "symbol")
+		timeframeStr := fs.String("tf", "ONE_DAY", "ONE_MINUTE|FIVE_MINUTE|FIFTEEN_MINUTE|ONE_DAY")
+		fromStr := fs.String("from", "", "YYYY-MM-DD")
+		toStr := fs.String("to", "", "YYYY-MM-DD")
+		_ = fs.Parse(os.Args[2:])
+
+		to := time.Now().UTC()
+		if *toStr != "" {
+			if parsed, pErr := time.Parse("2006-01-02", *toStr); pErr == nil {
+				to = parsed
+			}
+		}
+		from := to.AddDate(0, 0, -180)
+		if *fromStr != "" {
+			if parsed, pErr := time.Parse("2006-01-02", *fromStr); pErr == nil {
+				from = parsed
+			}
+		}
+
+		if *jobType != "iv-compute" {
+			sched := backfill.NewScheduler(store, angelClient, nil, log.Logger)
+			if *jobType == "all" {
+				_, _ = sched.EnqueueJob(ctx, "candles", "NIFTY", "ONE_DAY", from, to)
+				_, _ = sched.EnqueueJob(ctx, "candles", "NIFTY", "FIFTEEN_MINUTE", from, to)
+				_, _ = sched.EnqueueJob(ctx, "candles", "NIFTY", "FIVE_MINUTE", from, to)
+				_, _ = sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "ONE_DAY", from, to)
+				_, _ = sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "FIFTEEN_MINUTE", from, to)
+				_, _ = sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "FIVE_MINUTE", from, to)
+				_, _ = sched.EnqueueJob(ctx, "vix", "INDIAVIX", "ONE_DAY", from, to)
+				_, _ = sched.EnqueueJob(ctx, "sector", "", "ONE_DAY", from, to)
+				_, _ = sched.EnqueueJob(ctx, "bhavcopy", "", "DAILY_EOD", from, to)
+			} else if *jobType != "" {
+				_, _ = sched.EnqueueJob(ctx, *jobType, *symbol, *timeframeStr, from, to)
+			}
+			if err := sched.RunPending(ctx); err != nil {
+				log.Fatal().Err(err).Msg("backfill failed")
+			}
+		}
+
+		if *jobType == "bhavcopy" || *jobType == "iv-compute" || *jobType == "all" {
+			ivc := backfill.NewIVComputer(store, log.Logger)
+			for {
+				n, ivErr := ivc.ComputeMissingIV(ctx)
+				if ivErr != nil || n == 0 {
+					break
+				}
+				log.Info().Int("computed", n).Msg("iv batch computed")
+			}
+		}
+		log.Info().Msg("backfill done")
+		return
+	}
 	tavilyClient := clients.NewTavilyClient(cfg.TavilyAPIKey, cfg.TavilyBaseURL, nil)
 	openaiClient := clients.NewOpenAIClient(cfg.OpenAIAPIKey, cfg.OpenAIModel, cfg.OpenAIBaseURL, nil)
 	tgClient := clients.NewTelegramClient(cfg.TelegramBotToken, "", nil)
@@ -335,6 +393,7 @@ func main() {
 	tgBot.AttachPaper(paperTrader)
 	tgBot.AttachComposer(comp, promoter)
 	tgBot.AttachComposerAuto(autoPromoter)
+	tgBot.AttachAngel(angelClient)
 	go tgBot.Start(ctx)
 
 	var cfAccess *api.CFAccess
@@ -351,6 +410,7 @@ func main() {
 	h.AttachPaper(paperTrader)
 	h.AttachComposer(comp, promoter)
 	h.AttachComposerAuto(costGuard, cfg.ComposerAutomation.MaxChildrenPerWeek)
+	h.AttachAngel(angelClient)
 	srv := api.NewServer(store, h)
 	go func() {
 		<-ctx.Done()

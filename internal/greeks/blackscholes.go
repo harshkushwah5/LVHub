@@ -68,3 +68,26 @@ func normCDF(x float64) float64 {
 func normPDF(x float64) float64 {
 	return math.Exp(-0.5*x*x) / math.Sqrt(2.0*math.Pi)
 }
+
+// BSPrice computes the Black-Scholes European option price.
+func BSPrice(spot, strike, tte, iv, rate float64, optType string) float64 {
+	if spot <= 0 || strike <= 0 || tte <= 0 || iv <= 0 {
+		return 0
+	}
+	d1Val := d1(spot, strike, tte, iv, rate)
+	d2Val := d2(d1Val, iv, tte)
+	disc := math.Exp(-rate * tte)
+	if optType == "PE" {
+		return strike*disc*normCDF(-d2Val) - spot*normCDF(-d1Val)
+	}
+	return spot*normCDF(d1Val) - strike*disc*normCDF(d2Val)
+}
+
+// BSVega computes Black-Scholes Vega per 1% IV change.
+func BSVega(spot, strike, tte, iv, rate float64) float64 {
+	if spot <= 0 || strike <= 0 || tte <= 0 || iv <= 0 {
+		return 0
+	}
+	d1Val := d1(spot, strike, tte, iv, rate)
+	return (spot * normPDF(d1Val) * math.Sqrt(tte)) / 100.0
+}

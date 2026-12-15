@@ -90,15 +90,34 @@ func (ce *CorrelationEngine) ComputeDaily(ctx context.Context) (map[string]float
 	return ce.RunDaily(ctx)
 }
 
-// RunDaily fetches 60 daily closes for NIFTY, BANKNIFTY, and VIX and stores correlations.
+// RunDaily fetches 60 daily closes for NIFTY, BANKNIFTY, and VIX (preferring historical tables) and stores correlations.
 func (ce *CorrelationEngine) RunDaily(ctx context.Context) (map[string]float64, error) {
-	if ce.angel == nil {
-		return nil, fmt.Errorf("angel client not configured")
-	}
 	now := time.Now().UTC()
 	from := now.AddDate(0, 0, -90)
 	series := make(map[string][]float64)
 	for _, sym := range []string{"NIFTY", "BANKNIFTY", "INDIAVIX"} {
+		if ce.store != nil {
+			if sym == "INDIAVIX" {
+				if vixBars, err := ce.store.GetHistoricalVIX(ctx, from, now); err == nil && len(vixBars) >= 20 {
+					closes := make([]float64, len(vixBars))
+					for i, v := range vixBars {
+						closes[i] = v.Close
+					}
+					series[sym] = closes
+					continue
+				}
+			} else if hBars, err := ce.store.GetHistoricalCandles(ctx, sym, "ONE_DAY", from, now); err == nil && len(hBars) >= 20 {
+				closes := make([]float64, len(hBars))
+				for i, c := range hBars {
+					closes[i] = c.Close
+				}
+				series[sym] = closes
+				continue
+			}
+		}
+		if ce.angel == nil {
+			continue
+		}
 		candles, err := ce.angel.GetHistoricalCandles(ctx, "NSE", sym, clients.AngelSymbolTokens[sym], "ONE_DAY", from, now)
 		if err != nil {
 			continue
