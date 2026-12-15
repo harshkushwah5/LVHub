@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -18,7 +19,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	app.Use(func(c *fiber.Ctx) error {
 		start := time.Now()
 		err := c.Next()
-		monitoring.APIRequestDuration.WithLabelValues(c.Path()).Observe(time.Since(start).Seconds())
+		monitoring.APIRequestDuration.WithLabelValues(strings.Clone(c.Path())).Observe(time.Since(start).Seconds())
 		return err
 	})
 

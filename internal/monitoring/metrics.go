@@ -77,9 +77,8 @@ func GatherText() (string, error) {
 		return "", err
 	}
 	var buf bytes.Buffer
-	enc := expfmt.NewEncoder(&buf, expfmt.NewFormat(expfmt.TypeTextPlain))
 	for _, mf := range mfs {
-		if err := enc.Encode(mf); err != nil {
+		if _, err := expfmt.MetricFamilyToText(&buf, mf); err != nil {
 			return "", err
 		}
 	}
