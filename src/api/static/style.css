@@ -74,3 +74,8 @@ main {
 ul { padding-left: 1.1rem; margin: 0.4rem 0; }
 .muted { color: var(--muted); font-size: 0.85rem; }
 .chart-wrap { position: relative; height: 200px; margin-top: 0.75rem; }
+.tabs { display: flex; gap: 0.5rem; padding: 0.75rem 1.5rem 0; max-width: 1400px; margin: 0 auto; }
+.tab-btn.active { background: var(--blue); color: #0f172a; }
+.hidden { display: none !important; }
+.comp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.6rem; }
+.comp-card { background: rgba(15, 23, 42, 0.55); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem; font-size: 0.85rem; }

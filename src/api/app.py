@@ -33,7 +33,11 @@ from src.manager.manager import ResearchManagerV2
 from src.messaging.event_bus import InMemoryEventBus
 from src.messaging.serializer import SerializationFormat
 from src.monitoring.audit_analyzer import LogAuditAnalyzer
+from src.monitoring.cost_tracker import MonitoringCostTracker
+from src.monitoring.health import get_system_health
 from src.monitoring.health_monitor import HealthMonitor
+from src.monitoring.metrics import MetricsCollector
+from src.monitoring.uptime import UptimeMonitor
 from src.schemas.contracts import (
     InsightEnvelope,
     LiveSentimentRequest,
@@ -503,6 +507,25 @@ def create_app(
     @application.get("/api/health/circuits")
     async def api_health_circuits() -> dict[str, object]:
         return {"circuits": get_circuit_registry().all_statuses()}
+
+    @application.get("/api/costs")
+    async def api_costs() -> dict[str, object]:
+        tracker = MonitoringCostTracker(store_path=cfg.data_dir / "metrics" / "api_costs.json")
+        return tracker.summary()
+
+    @application.get("/api/monitoring/summary")
+    async def api_monitoring_summary() -> dict[str, object]:
+        metrics = MetricsCollector(db_path=cfg.data_dir / "metrics" / "metrics.db")
+        uptime = UptimeMonitor(log_path=cfg.data_dir / "metrics" / "uptime.log")
+        tracker = MonitoringCostTracker(store_path=cfg.data_dir / "metrics" / "api_costs.json")
+        return {
+            "health": get_system_health(settings=cfg, metrics=metrics),
+            "circuits": get_circuit_registry().all_statuses(),
+            "api_calls_24h": metrics.get_api_counts_24h(),
+            "error_rate_7d": metrics.get_error_rate_7d(),
+            "uptime_30d_pct": uptime.uptime_percentage_30d(),
+            "costs": tracker.summary(),
+        }
 
     @application.get("/api/status")
     async def api_status() -> dict[str, object]:
