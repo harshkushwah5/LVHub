@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LVHub Research Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>LVHub Research Dashboard</h1>
+      <div class="muted" id="last-refresh">Auto-refreshes every 5 minutes</div>
+    </div>
+    <div class="actions">
+      <button onclick="loadAll()">Refresh</button>
+      <button class="secondary" onclick="runBriefNow()">Run Pipeline Now</button>
+      <a href="/api/export/csv?type=trend&days=30"><button class="secondary">Export Trend CSV</button></a>
+      <a href="/api/export/csv?type=feedback&days=30"><button class="secondary">Export Feedback CSV</button></a>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>System Health</h2>
+      <div id="health-badge">Loading...</div>
+      <p class="muted" id="health-meta"></p>
+    </section>
+
+    <section class="card">
+      <h2>Market Trend</h2>
+      <div id="trend-summary">Loading...</div>
+      <div class="chart-wrap"><canvas id="trendChart"></canvas></div>
+    </section>
+
+    <section class="card">
+      <h2>News Sentiment</h2>
+      <div id="sentiment-summary">Loading...</div>
+      <ul id="sentiment-headlines"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Daily Brief</h2>
+      <p id="brief-synthesis">Loading...</p>
+      <ul id="brief-recs"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Trade Feedback</h2>
+      <div id="feedback-summary">Loading...</div>
+      <div class="chart-wrap"><canvas id="pnlChart"></canvas></div>
+    </section>
+
+    <section class="card">
+      <h2>Release Gate</h2>
+      <div id="gate-summary">Loading...</div>
+      <ul id="gate-warnings"></ul>
+    </section>
+  </main>
+
+  <script>
+    let trendChartObj = null;
+    let pnlChartObj = null;
+
+    function badgeClass(status) {
+      const s = (status || "").toLowerCase();
+      if (["healthy", "ok", "approved", "true", "bullish", "positive"].includes(s)) return "badge-green";
+      if (["degraded", "pending_human_approval", "sideways", "neutral"].includes(s)) return "badge-yellow";
+      return "badge-red";
+    }
+
+    async function fetchJson(url, opts) {
+      const r = await fetch(url, opts);
+      return r.json();
+    }
+
+    async function loadAll() {
+      const [health, trend, trendHist, sent, brief, fb, gate] = await Promise.all([
+        fetchJson("/api/health"),
+        fetchJson("/api/trend/latest"),
+        fetchJson("/api/trend/history?days=7"),
+        fetchJson("/api/sentiment/latest"),
+        fetchJson("/api/brief/latest"),
+        fetchJson("/api/feedback/performance"),
+        fetchJson("/api/gate/status")
+      ]);
+
+      document.getElementById("health-badge").innerHTML =
+        `<span class="badge ${badgeClass(health.status)}">${(health.status || "unknown").toUpperCase()}</span>`;
+      document.getElementById("health-meta").textContent =
+        `Last run: ${health.last_run_at || "never"} | Agents: ${(health.agents || []).length}`;
+
+      const tRep = trend.report || trend;
+      document.getElementById("trend-summary").innerHTML = tRep.trend
+        ? `<span class="badge ${badgeClass(tRep.trend)}">${tRep.symbol} ${tRep.trend}</span> Confidence: ${tRep.confidence}/100 | RSI14: ${tRep.rsi14}`
+        : "No trend data yet.";
+
+      const tItems = trendHist.history || [];
+      const tCtx = document.getElementById("trendChart").getContext("2d");
+      if (trendChartObj) trendChartObj.destroy();
+      trendChartObj = new Chart(tCtx, {
+        type: "line",
+        data: {
+          labels: tItems.map(x => x.date),
+          datasets: [{ label: "Trend Confidence", data: tItems.map(x => x.confidence || 0), borderColor: "#38bdf8", tension: 0.25 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      const sRep = sent.report || sent;
+      document.getElementById("sentiment-summary").innerHTML = sRep.overall_sentiment
+        ? `<span class="badge ${badgeClass(sRep.overall_sentiment)}">${sRep.overall_sentiment}</span> Score: ${sRep.overall_score} | Articles: ${sRep.article_count}`
+        : "No sentiment data yet.";
+      document.getElementById("sentiment-headlines").innerHTML = (sRep.top_bullish || []).concat(sRep.top_bearish || [])
+        .slice(0, 4).map(h => `<li>${h.title} (${h.score})</li>`).join("");
+
+      document.getElementById("brief-synthesis").textContent = brief.synthesis || "No daily brief generated yet.";
+      document.getElementById("brief-recs").innerHTML = (brief.recommendations || []).map(r => `<li>${r}</li>`).join("");
+
+      document.getElementById("feedback-summary").textContent =
+        `Trades: ${fb.total_trades || 0} | Net P&L: ${fb.net_pnl || 0} | Win/Loss: ${fb.win_loss_ratio || 0}`;
+      const pCtx = document.getElementById("pnlChart").getContext("2d");
+      if (pnlChartObj) pnlChartObj.destroy();
+      pnlChartObj = new Chart(pCtx, {
+        type: "bar",
+        data: {
+          labels: ["Gross P&L", "Net P&L", "Best Trade", "Worst Trade"],
+          datasets: [{ label: "INR", data: [fb.gross_pnl || 0, fb.net_pnl || 0, fb.best_trade || 0, fb.worst_trade || 0], backgroundColor: ["#38bdf8", "#22c55e", "#a855f7", "#ef4444"] }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      const gStatus = gate.gate2_status || gate.status || "none";
+      document.getElementById("gate-summary").innerHTML =
+        `<span class="badge ${badgeClass(gate.gate1_passed ? "ok" : gStatus)}">${gStatus}</span>`;
+      document.getElementById("gate-warnings").innerHTML = (gate.warnings || gate.blocking_reasons || [])
+        .map(w => `<li>${w}</li>`).join("");
+
+      document.getElementById("last-refresh").textContent = `Updated: ${new Date().toLocaleTimeString()}`;
+    }
+
+    async function runBriefNow() {
+      await fetchJson("/api/brief/run", { method: "POST" });
+      await loadAll();
+    }
+
+    loadAll();
+    setInterval(loadAll, 300000);
+  </script>
+</body>
+</html>
