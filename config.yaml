@@ -1,0 +1,65 @@
+strategies:
+  - name: orb
+    interval: FIVE_MINUTE
+    sessions: 20
+  - name: vwap_bounce
+    interval: FIVE_MINUTE
+    sessions: 20
+  - name: ma_crossover
+    interval: FIFTEEN_MINUTE
+    sessions: 20
+
+risk:
+  max_capital: 15000
+  max_per_position: 6500
+  max_positions: 3
+  max_risk_per_trade: 750
+  daily_loss_limit: 2000
+
+server:
+  port: 8080
+
+realtime:
+  price_feed_interval_sec: 1
+  oi_monitor_interval_min: 5
+  oi_change_threshold_pct: 15
+  symbols_to_stream:
+    - exchange: NSE
+      symbol: Nifty 50
+      token: "99926000"
+    - exchange: NSE
+      symbol: Nifty Bank
+      token: "99926009"
+
+smart_entry:
+  vwap_distance_pct: 0.2
+  volume_multiplier: 1.2
+  max_spread_pct: 0.1
+  min_delta: 0.35
+  max_delta: 0.65
+  min_mtf_confluence: 0.5
+
+smart_exit:
+  trail_trigger_ratio: 0.5
+  trail_percent: 0.5
+  iv_crush_threshold_pct: 15
+  time_decay_cutoff_minutes: 60
+  partial_exit_at_target: true
+
+risk_v2:
+  kelly_scaling: 0.25
+  min_position_size: 1000
+  max_consecutive_losses: 5
+  drawdown_scale_1_pct: 10
+  drawdown_scale_2_pct: 15
+  drawdown_killswitch_pct: 20
+
+reports:
+  daily_time: "15:45"
+  weekly_time: "16:00"
+  timezone: "Asia/Kolkata"
+
+paper_trading:
+  enabled: true
+  target_risk_multiple: 2.0
+  max_concurrent_positions: 3

@@ -1,0 +1,266 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+
+	"github.com/harshkushwah5/LVHub/internal/agents"
+	"github.com/harshkushwah5/LVHub/internal/api"
+	"github.com/harshkushwah5/LVHub/internal/audit"
+	"github.com/harshkushwah5/LVHub/internal/bot"
+	"github.com/harshkushwah5/LVHub/internal/bridge"
+	"github.com/harshkushwah5/LVHub/internal/clients"
+	"github.com/harshkushwah5/LVHub/internal/config"
+	"github.com/harshkushwah5/LVHub/internal/correlation"
+	"github.com/harshkushwah5/LVHub/internal/entry"
+	"github.com/harshkushwah5/LVHub/internal/eventbus"
+	"github.com/harshkushwah5/LVHub/internal/exit"
+	"github.com/harshkushwah5/LVHub/internal/gate"
+	"github.com/harshkushwah5/LVHub/internal/learning"
+	"github.com/harshkushwah5/LVHub/internal/logging"
+	"github.com/harshkushwah5/LVHub/internal/manager"
+	"github.com/harshkushwah5/LVHub/internal/paper"
+	"github.com/harshkushwah5/LVHub/internal/realtime"
+	"github.com/harshkushwah5/LVHub/internal/reports"
+	"github.com/harshkushwah5/LVHub/internal/risk"
+	"github.com/harshkushwah5/LVHub/internal/session"
+	"github.com/harshkushwah5/LVHub/internal/storage"
+	"github.com/harshkushwah5/LVHub/internal/timeframe"
+)
+
+func main() {
+	zerolog.TimeFieldFormat = time.RFC3339
+	redactor := logging.NewSecretRedactor()
+	log.Logger = log.Output(logging.NewRedactingWriter(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: "15:04:05"}, redactor)).Hook(redactor)
+
+	if len(os.Args) < 2 {
+		fmt.Println("Usage: lvhub <serve|run|migrate>")
+		os.Exit(1)
+	}
+
+	subcmd := os.Args[1]
+	switch subcmd {
+	case "serve", "run", "migrate":
+		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
+		_ = fs.Parse(os.Args[2:])
+	default:
+		fmt.Println("Usage: lvhub <serve|run|migrate>")
+		os.Exit(1)
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal().Err(err).Msg("failed loading config")
+	}
+	if err := cfg.ValidateSecrets(); err != nil {
+		log.Fatal().Err(err).Msg("secret validation failed")
+	}
+
+	dbSSL := strings.Contains(cfg.DatabaseURL, "sslmode=require") || strings.Contains(cfg.DatabaseURL, "sslmode=verify-full")
+	log.Info().
+		Bool("cf_access_configured", cfg.CFAccessTeamDomain != "" && cfg.CFAccessAud != "").
+		Int("admin_emails", len(cfg.AdminEmails)).
+		Bool("service_api_key_set", cfg.ServiceAPIKey != "").
+		Bool("db_ssl", dbSSL).
+		Int("telegram_allowed_chats", len(cfg.TelegramAllowedChatIDs)).
+		Int("telegram_admin_chats", len(cfg.TelegramAdminChatIDs)).
+		Str("env", cfg.AppEnv).
+		Msg("security configuration summary")
+
+	if strings.EqualFold(cfg.AppEnv, "production") {
+		if cfg.CFAccessTeamDomain == "" || cfg.CFAccessAud == "" {
+			log.Fatal().Msg("production requires CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD")
+		}
+		if len(cfg.AdminEmails) == 0 {
+			log.Fatal().Msg("production requires at least one LVHUB_ADMIN_EMAILS")
+		}
+		if !dbSSL {
+			log.Fatal().Msg("production requires DATABASE_URL with sslmode=require")
+		}
+		if len(cfg.TelegramAdminChatIDs) == 0 {
+			log.Fatal().Msg("production requires TELEGRAM_ADMIN_CHAT_IDS")
+		}
+	}
+	if err := storage.CheckDatabaseSSL(cfg.DatabaseURL, cfg.AppEnv, log.Logger); err != nil {
+		log.Fatal().Err(err).Msg("database SSL check failed")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := storage.RunMigrations(cfg.DatabaseURL, ""); err != nil {
+		log.Fatal().Err(err).Msg("database migration failed")
+	}
+
+	store, err := storage.NewPostgresStore(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatal().Err(err).Msg("failed connecting to PostgreSQL")
+	}
+	defer store.Close()
+
+	if subcmd == "migrate" {
+		log.Info().Msg("PostgreSQL migrations completed")
+		return
+	}
+
+	angelClient := clients.NewAngelClient(cfg.AngelAPIKey, cfg.AngelClientCode, cfg.AngelMPIN, cfg.AngelTOTPSecret, cfg.AngelBaseURL, nil)
+	tavilyClient := clients.NewTavilyClient(cfg.TavilyAPIKey, cfg.TavilyBaseURL, nil)
+	openaiClient := clients.NewOpenAIClient(cfg.OpenAIAPIKey, cfg.OpenAIModel, cfg.OpenAIBaseURL, nil)
+	tgClient := clients.NewTelegramClient(cfg.TelegramBotToken, "", nil)
+
+	agentList := []agents.Agent{
+		agents.NewMarketTrendAgent(angelClient, store),
+		agents.NewNewsSentimentAgent(tavilyClient, openaiClient, store),
+		agents.NewStrategyTesterAgent(angelClient, store, cfg.Strategies, "NIFTY"),
+		agents.NewOptionsChainAgent(angelClient, store, nil),
+	}
+
+	auditLogger := audit.NewLogger(store.Pool, log.Logger)
+	relGate := gate.NewReleaseGate(cfg.Risk, true)
+	lvBridge := bridge.NewLVTradeBridge(cfg.LVTradeBaseURL, nil, store)
+	lvBridge.AttachAudit(auditLogger)
+	mgr := manager.NewResearchManager(agentList, store, relGate, lvBridge, tgClient, cfg.TelegramChatID)
+
+	bus := eventbus.New(log.Logger)
+	pgBus := eventbus.NewPGBus(store.Pool, log.Logger)
+	riskMgr := risk.NewManagerV2(store, bus, cfg.Risk, log.Logger)
+	riskMgr.AttachAudit(auditLogger)
+	smartEntry := entry.New(angelClient, store, bus, log.Logger)
+	mgr.AttachWeek3(bus, riskMgr, smartEntry)
+	mgr.SetLVTradeBridgeEnabled(cfg.LVTradeBridgeEnabled)
+
+	if subcmd == "run" {
+		res, runErr := mgr.RunCycle(ctx)
+		if runErr != nil {
+			log.Fatal().Err(runErr).Msg("research cycle failed")
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(res)
+		return
+	}
+
+	// serve: start realtime feeds, smart exit, reports scheduler, telegram bot, and Fiber API on :8080
+	symbols := []realtime.SymbolSpec{
+		{Exchange: "NSE", Symbol: "Nifty 50", Token: clients.AngelSymbolTokens["NIFTY"]},
+		{Exchange: "NSE", Symbol: "Nifty Bank", Token: clients.AngelSymbolTokens["BANKNIFTY"]},
+	}
+	priceFeed := realtime.NewPriceFeed(angelClient, bus, pgBus, store, symbols, time.Second, log.Logger)
+	oiMon := realtime.NewOIMonitor(angelClient, bus, store, []string{"NIFTY", "BANKNIFTY"}, 0.15, 5*time.Minute, log.Logger)
+	smartExit := exit.New(angelClient, store, bus, log.Logger)
+	vixAn := correlation.NewVIXAnalyzer(bus)
+	mtfAnalyzer := timeframe.NewMTFAnalyzer(angelClient, store, log.Logger)
+	corrEngine := correlation.NewCorrelationEngine(angelClient, store, bus, log.Logger)
+	profiler := session.NewSessionProfiler(store, log.Logger)
+	patternTracker := learning.NewPatternTracker(store, log.Logger)
+	paramTuner := learning.NewParamTuner(store, log.Logger)
+	abTester := learning.NewABTester(store, paramTuner, log.Logger)
+	selfOpt := learning.NewSelfOptimizer(patternTracker, paramTuner, abTester, tgClient, cfg.TelegramChatID, store, log.Logger)
+	dailyRpt := reports.NewDailyGenerator(store, tgClient, cfg.TelegramChatID, log.Logger)
+	weeklyRpt := reports.NewWeeklyGenerator(store, tgClient, cfg.TelegramChatID, log.Logger)
+
+	mgr.AttachMTF(mtfAnalyzer)
+
+	var paperTrader *paper.Trader
+	if cfg.PaperTradingEnabled {
+		paperTrader = paper.New(store, bus, smartExit, riskMgr, log.Logger)
+		paperTrader.Configure(cfg.TargetRiskMultiple, cfg.MaxConcurrentPositions)
+		if err := paperTrader.LoadOpenPositions(ctx); err != nil {
+			log.Warn().Err(err).Msg("could not load open paper positions")
+		}
+		mgr.AttachPaperTrader(paperTrader)
+		paperSub := paper.NewSubscriber(paperTrader, bus, log.Logger)
+		go paperSub.Start(ctx)
+	}
+
+	go priceFeed.Start(ctx)
+	go oiMon.Start(ctx)
+	go smartExit.StartTickListener(ctx, bus)
+	go func() {
+		mtfTicker := time.NewTicker(5 * time.Minute)
+		defer mtfTicker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-mtfTicker.C:
+				_, _ = mtfAnalyzer.Analyze(ctx, "NIFTY", clients.AngelSymbolTokens["NIFTY"])
+				_, _ = mtfAnalyzer.Analyze(ctx, "BANKNIFTY", clients.AngelSymbolTokens["BANKNIFTY"])
+			}
+		}
+	}()
+	go func() {
+		ist, _ := time.LoadLocation("Asia/Kolkata")
+		t := time.NewTicker(1 * time.Minute)
+		defer t.Stop()
+		var lastDaily, lastSession, lastCorr, lastWeekly string
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				loc := now.In(ist)
+				dayKey := loc.Format("2006-01-02")
+				isWeekday := loc.Weekday() >= time.Monday && loc.Weekday() <= time.Friday
+				if isWeekday && loc.Hour() == 15 && loc.Minute() == 45 && lastDaily != dayKey {
+					lastDaily = dayKey
+					_, _ = dailyRpt.Generate(ctx, loc)
+					_ = selfOpt.RunDailyCycle(ctx)
+				}
+				if isWeekday && loc.Hour() == 15 && loc.Minute() == 50 && lastSession != dayKey {
+					lastSession = dayKey
+					_ = profiler.AggregateToday(ctx)
+				}
+				if isWeekday && loc.Hour() == 16 && loc.Minute() == 0 && lastCorr != dayKey {
+					lastCorr = dayKey
+					_, _ = corrEngine.ComputeDaily(ctx)
+				}
+				if loc.Weekday() == time.Friday && loc.Hour() == 16 && loc.Minute() == 0 && lastWeekly != dayKey {
+					lastWeekly = dayKey
+					_, _ = weeklyRpt.Generate(ctx)
+				}
+			}
+		}
+	}()
+
+	tgBot := bot.NewBot(tgClient, store, cfg.TelegramChatID)
+	tgBot.SetAllowedChats(cfg.TelegramAllowedChatIDs, cfg.TelegramAdminChatIDs)
+	tgBot.AttachAudit(auditLogger)
+	tgBot.AttachPaper(paperTrader)
+	go tgBot.Start(ctx)
+
+	var cfAccess *api.CFAccess
+	if cfg.CFAccessTeamDomain != "" && cfg.CFAccessAud != "" {
+		cfAccess, err = api.NewCFAccess(ctx, cfg.CFAccessTeamDomain, cfg.CFAccessAud)
+		if err != nil {
+			log.Fatal().Err(err).Msg("cloudflare access init failed")
+		}
+	}
+
+	h := api.NewHandlers(store)
+	h.AttachWeek3(bus, riskMgr, vixAn)
+	h.AttachSecurity(cfg.ServiceAPIKey, cfg.AdminEmails, cfAccess, auditLogger)
+	h.AttachPaper(paperTrader)
+	srv := api.NewServer(store, h)
+	go func() {
+		<-ctx.Done()
+		log.Info().Msg("shutting down gracefully...")
+		bus.Close()
+		_ = srv.Shutdown()
+	}()
+
+	if err := api.Listen(srv, cfg.ServerPort); err != nil {
+		log.Error().Err(err).Msg("API server stopped")
+	}
+}
+

@@ -1,0 +1,34 @@
+package api
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWeek4OptionsEndpoints(t *testing.T) {
+	h := NewHandlers(nil)
+	app := NewServer(nil, h)
+
+	routes := []string{
+		"/api/options/signals?symbol=NIFTY&limit=10",
+		"/api/options/trades?status=open",
+		"/api/options/performance?symbol=NIFTY&days=30",
+		"/api/paper/positions?status=open",
+		"/api/paper/pnl?period=today",
+		"/paper",
+	}
+	for _, path := range routes {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		resp, err := app.Test(req)
+		require.NoError(t, err, path)
+		assert.Equal(t, http.StatusOK, resp.StatusCode, path)
+		body, _ := io.ReadAll(resp.Body)
+		assert.NotEmpty(t, body, path)
+		_ = resp.Body.Close()
+	}
+}

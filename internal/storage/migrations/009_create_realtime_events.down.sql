@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS events_log;
+DROP TABLE IF EXISTS oi_changes;
+DROP TABLE IF EXISTS price_ticks;

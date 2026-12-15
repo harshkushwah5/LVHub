@@ -1,0 +1,19 @@
+tunnel: <REPLACE_WITH_TUNNEL_UUID>
+credentials-file: /etc/cloudflared/<REPLACE_WITH_TUNNEL_UUID>.json
+
+ingress:
+  - hostname: lvhub.<YOUR_DOMAIN>
+    service: http://localhost:8080
+    originRequest:
+      noTLSVerify: true
+      connectTimeout: 10s
+      keepAliveTimeout: 1h   # SSE needs long connections
+      httpHostHeader: lvhub.<YOUR_DOMAIN>
+
+  - hostname: metrics.lvhub.<YOUR_DOMAIN>
+    service: http://localhost:8080/metrics
+
+  - hostname: ssh.lvhub.<YOUR_DOMAIN>
+    service: ssh://localhost:22
+
+  - service: http_status:404

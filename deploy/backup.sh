@@ -1,20 +1,17 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 
-# Cron example: 0 2 * * * /opt/lvhub/deploy/backup.sh
-APP_DIR="${LVHUB_APP_DIR:-/opt/lvhub}"
-DATA_DIR="${APP_DIR}/data"
-BACKUP_DIR="${APP_DIR}/backups"
-LOG_FILE="${APP_DIR}/logs/backup.log"
-STAMP="$(date -u +%Y-%m-%d_%H%M%S)"
-ARCHIVE="${BACKUP_DIR}/lvhub_data_${STAMP}.tar.gz"
+TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+BACKUP_FILE="/tmp/lvhub_${TIMESTAMP}.sql.gz.gpg"
 
-mkdir -p "${BACKUP_DIR}" "$(dirname "${LOG_FILE}")"
+pg_dump "$DATABASE_URL" \
+  | gzip -9 \
+  | gpg --symmetric --cipher-algo AES256 --batch --passphrase-file /etc/lvhub/backup-key \
+  > "$BACKUP_FILE"
 
-tar -czf "${ARCHIVE}" -C "${APP_DIR}" data
+rclone copy "$BACKUP_FILE" r2:lvhub-backups/
 
-SIZE_BYTES="$(wc -c < "${ARCHIVE}")"
-echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] Backup created: ${ARCHIVE} (${SIZE_BYTES} bytes)" | tee -a "${LOG_FILE}"
+rm -f "$BACKUP_FILE"
 
-# Keep only the 7 most recent daily backups
-ls -1t "${BACKUP_DIR}"/lvhub_data_*.tar.gz 2>/dev/null | tail -n +8 | xargs -r rm -f
+# Prune R2 > 30 days
+rclone delete r2:lvhub-backups/ --min-age 30d

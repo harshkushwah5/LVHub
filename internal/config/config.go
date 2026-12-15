@@ -1,0 +1,221 @@
+package config
+
+import (
+	"encoding/base32"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/viper"
+)
+
+// StrategyConfig configures a backtest strategy in config.yaml.
+type StrategyConfig struct {
+	Name     string `mapstructure:"name"`
+	Interval string `mapstructure:"interval"`
+	Sessions int    `mapstructure:"sessions"`
+}
+
+// RiskConfig holds capital and risk limits.
+type RiskConfig struct {
+	MaxCapital      float64 `mapstructure:"max_capital"`
+	MaxPerPosition  float64 `mapstructure:"max_per_position"`
+	MaxPositions    int     `mapstructure:"max_positions"`
+	MaxRiskPerTrade float64 `mapstructure:"max_risk_per_trade"`
+	DailyLossLimit  float64 `mapstructure:"daily_loss_limit"`
+}
+
+// RiskLimits aliases RiskConfig for RiskManagerV2.
+type RiskLimits = RiskConfig
+
+// Config aggregates secrets from .env/env and strategy/risk config from config.yaml.
+type Config struct {
+	DatabaseURL      string           `mapstructure:"database_url"`
+	AngelAPIKey      string           `mapstructure:"angel_api_key"`
+	AngelClientCode  string           `mapstructure:"angel_client_code"`
+	AngelMPIN        string           `mapstructure:"angel_mpin"`
+	AngelTOTPSecret  string           `mapstructure:"angel_totp_secret"`
+	AngelBaseURL     string           `mapstructure:"angel_base_url"`
+	TavilyAPIKey     string           `mapstructure:"tavily_api_key"`
+	TavilyBaseURL    string           `mapstructure:"tavily_base_url"`
+	OpenAIAPIKey     string           `mapstructure:"openai_api_key"`
+	OpenAIModel      string           `mapstructure:"openai_model"`
+	OpenAIBaseURL    string           `mapstructure:"openai_base_url"`
+	TelegramBotToken string           `mapstructure:"telegram_bot_token"`
+	TelegramChatID   string           `mapstructure:"telegram_chat_id"`
+	LVTradeBaseURL         string           `mapstructure:"lvtrade_base_url"`
+	AppEnv                 string           `mapstructure:"app_env"`
+	CFAccessTeamDomain     string           `mapstructure:"cf_access_team_domain"`
+	CFAccessAud            string           `mapstructure:"cf_access_aud"`
+	AdminEmails            map[string]bool  `mapstructure:"-"`
+	ServiceAPIKey          string           `mapstructure:"lvhub_service_api_key"`
+	TelegramAllowedChatIDs []int64          `mapstructure:"-"`
+	TelegramAdminChatIDs   []int64          `mapstructure:"-"`
+	ServerPort             int              `mapstructure:"server_port"`
+	PaperTradingEnabled    bool             `mapstructure:"paper_trading_enabled"`
+	TargetRiskMultiple     float64          `mapstructure:"target_risk_multiple"`
+	MaxConcurrentPositions int              `mapstructure:"max_concurrent_positions"`
+	LVTradeBridgeEnabled   bool             `mapstructure:"lvtrade_bridge_enabled"`
+	Strategies             []StrategyConfig `mapstructure:"strategies"`
+	Risk                   RiskConfig       `mapstructure:"risk"`
+}
+
+// Load reads .env (via Viper) and config.yaml, applying environment overrides.
+func Load(configPaths ...string) (*Config, error) {
+	v := viper.New()
+	v.SetDefault("angel_base_url", "https://apiconnect.angelone.in")
+	v.SetDefault("tavily_base_url", "https://api.tavily.com")
+	v.SetDefault("openai_model", "gpt-4o-mini")
+	v.SetDefault("openai_base_url", "https://api.openai.com/v1")
+	v.SetDefault("lvtrade_base_url", "http://localhost:8000")
+	v.SetDefault("app_env", "development")
+	v.SetDefault("server.port", 8080)
+	v.SetDefault("paper_trading.enabled", true)
+	v.SetDefault("paper_trading.target_risk_multiple", 2.0)
+	v.SetDefault("paper_trading.max_concurrent_positions", 3)
+	v.SetDefault("lvtrade_bridge_enabled", false)
+	v.SetDefault("risk.max_capital", 15000.0)
+	v.SetDefault("risk.max_per_position", 6500.0)
+	v.SetDefault("risk.max_positions", 3)
+	v.SetDefault("risk.max_risk_per_trade", 750.0)
+	v.SetDefault("risk.daily_loss_limit", 2000.0)
+
+	// Load .env secrets via Viper without logging them.
+	envViper := viper.New()
+	envViper.SetConfigFile(".env")
+	envViper.SetConfigType("env")
+	if _, err := os.Stat(".env"); err == nil {
+		if err := envViper.ReadInConfig(); err == nil {
+			for _, k := range envViper.AllKeys() {
+				val := strings.TrimSpace(envViper.GetString(k))
+				if val != "" {
+					v.Set(strings.ToLower(k), val)
+				}
+			}
+		}
+	}
+
+	// Load config.yaml for strategies and risk limits.
+	if len(configPaths) > 0 && configPaths[0] != "" {
+		v.SetConfigFile(configPaths[0])
+	} else {
+		v.SetConfigName("config")
+		v.SetConfigType("yaml")
+		v.AddConfigPath(".")
+	}
+	_ = v.MergeInConfig()
+
+	v.AutomaticEnv()
+	for _, key := range []string{
+		"DATABASE_URL", "ANGEL_API_KEY", "ANGEL_CLIENT_CODE", "ANGEL_MPIN",
+		"ANGEL_TOTP_SECRET", "ANGEL_BASE_URL", "TAVILY_API_KEY", "TAVILY_BASE_URL",
+		"OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL",
+		"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "LVTRADE_BASE_URL",
+		"APP_ENV", "CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD",
+		"LVHUB_ADMIN_EMAILS", "LVHUB_SERVICE_API_KEY",
+		"TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ADMIN_CHAT_IDS",
+		"LVTRADE_BRIDGE_ENABLED",
+	} {
+		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
+			v.Set(strings.ToLower(key), val)
+		}
+	}
+
+	cfg := &Config{}
+	if err := v.Unmarshal(cfg); err != nil {
+		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+	cfg.AdminEmails = parseEmailSet(v.GetString("lvhub_admin_emails"))
+	cfg.TelegramAllowedChatIDs = parseChatIDList(v.GetString("telegram_allowed_chat_ids"))
+	if len(cfg.TelegramAllowedChatIDs) == 0 && cfg.TelegramChatID != "" {
+		cfg.TelegramAllowedChatIDs = parseChatIDList(cfg.TelegramChatID)
+	}
+	cfg.TelegramAdminChatIDs = parseChatIDList(v.GetString("telegram_admin_chat_ids"))
+	if cfg.ServerPort == 0 {
+		cfg.ServerPort = v.GetInt("server.port")
+	}
+	if !v.IsSet("paper_trading_enabled") {
+		cfg.PaperTradingEnabled = v.GetBool("paper_trading.enabled")
+	}
+	if cfg.TargetRiskMultiple == 0 {
+		cfg.TargetRiskMultiple = v.GetFloat64("paper_trading.target_risk_multiple")
+	}
+	if cfg.MaxConcurrentPositions == 0 {
+		cfg.MaxConcurrentPositions = v.GetInt("paper_trading.max_concurrent_positions")
+	}
+	if len(cfg.Strategies) == 0 {
+		cfg.Strategies = []StrategyConfig{
+			{Name: "orb", Interval: "FIVE_MINUTE", Sessions: 20},
+			{Name: "vwap_bounce", Interval: "FIVE_MINUTE", Sessions: 20},
+			{Name: "ma_crossover", Interval: "FIFTEEN_MINUTE", Sessions: 20},
+		}
+	}
+	return cfg, nil
+}
+
+func parseEmailSet(raw string) map[string]bool {
+	out := make(map[string]bool)
+	for _, part := range strings.Split(raw, ",") {
+		e := strings.ToLower(strings.TrimSpace(part))
+		if e != "" {
+			out[e] = true
+		}
+	}
+	return out
+}
+
+func parseChatIDList(raw string) []int64 {
+	var out []int64
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if id, err := strconv.ParseInt(part, 10, 64); err == nil {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ValidateSecrets verifies required secrets are non-empty, non-placeholder, and properly formatted.
+func (c *Config) ValidateSecrets() error {
+	if c == nil {
+		return fmt.Errorf("config is nil")
+	}
+	placeholders := map[string]bool{
+		"your_key_here": true,
+		"changeme":      true,
+		"test":          true,
+		"placeholder":   true,
+	}
+	required := map[string]string{
+		"DATABASE_URL":       c.DatabaseURL,
+		"ANGEL_API_KEY":      c.AngelAPIKey,
+		"ANGEL_CLIENT_CODE":  c.AngelClientCode,
+		"ANGEL_MPIN":         c.AngelMPIN,
+		"ANGEL_TOTP_SECRET":  c.AngelTOTPSecret,
+		"TAVILY_API_KEY":     c.TavilyAPIKey,
+		"OPENAI_API_KEY":        c.OpenAIAPIKey,
+		"TELEGRAM_BOT_TOKEN":    c.TelegramBotToken,
+		"LVHUB_SERVICE_API_KEY": c.ServiceAPIKey,
+	}
+	for name, val := range required {
+		trimmed := strings.TrimSpace(val)
+		if trimmed == "" {
+			return fmt.Errorf("%s is required and cannot be empty", name)
+		}
+		if placeholders[strings.ToLower(trimmed)] {
+			return fmt.Errorf("%s contains a known placeholder value", name)
+		}
+	}
+	totp := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(c.AngelTOTPSecret), " ", ""))
+	if _, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.TrimRight(totp, "=")); err != nil {
+		return fmt.Errorf("ANGEL_TOTP_SECRET is not valid Base32: %w", err)
+	}
+	if len(strings.TrimSpace(c.ServiceAPIKey)) < 32 {
+		return fmt.Errorf("LVHUB_SERVICE_API_KEY must be at least 32 characters")
+	}
+	return nil
+}

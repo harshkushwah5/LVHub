@@ -1,0 +1,2 @@
+# /etc/cron.d/lvhub-backup
+0 3 * * * lvhub /opt/lvhub/deploy/backup.sh >> /var/log/lvhub/backup.log 2>&1
