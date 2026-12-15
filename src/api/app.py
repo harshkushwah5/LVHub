@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import csv
+import io
+import json
+from pathlib import Path
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from src.agents.release_gate import ReleaseGate
 from src.agents.research_manager import ResearchManager
@@ -20,6 +27,8 @@ from src.data_ingestion.tavily_news import TavilyNewsClient, TavilyNotConfigured
 from src.feedback.ingester import FeedbackIngester
 from src.feedback.tracker import PerformanceTracker
 from src.feedback.trade_reader import TradeReader
+from src.gate.release_gate import ReleaseGateV2
+from src.manager.manager import ResearchManagerV2
 from src.messaging.event_bus import InMemoryEventBus
 from src.messaging.serializer import SerializationFormat
 from src.monitoring.audit_analyzer import LogAuditAnalyzer
@@ -100,8 +109,19 @@ def create_app(
     application = FastAPI(
         title="LVTrade-Research Insights API",
         version=cfg.app_version,
-        description="Decoupled multi-agent research platform with Release Gate, User Portal endpoints, and closed LVTrade execution-feedback loop.",
+        description="Decoupled multi-agent research platform with Release Gate, Dashboard, and closed LVTrade execution-feedback loop.",
     )
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    static_dir = Path(__file__).resolve().parent / "static"
+    templates_dir = Path(__file__).resolve().parent / "templates"
+    if static_dir.is_dir():
+        application.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     application.state.settings = cfg
     application.state.event_bus = bus
     application.state.tavily_client = tavily
@@ -440,6 +460,175 @@ def create_app(
             feedback_db_path=cfg.feedback_db_path,
         )
         return await ingester.ingest_daily_feedback()
+
+    def _load_json_history(folder: Path, days: int) -> list[dict[str, object]]:
+        if not folder.is_dir():
+            return []
+        files = sorted(
+            [p for p in folder.glob("*.json") if p.name != "latest.json"],
+            reverse=True,
+        )[: max(1, days)]
+        items: list[dict[str, object]] = []
+        for f in files:
+            try:
+                items.append(json.loads(f.read_text(encoding="utf-8")))
+            except Exception:
+                continue
+        return items
+
+    @application.get("/", response_class=HTMLResponse)
+    async def dashboard_home() -> HTMLResponse:
+        html_path = templates_dir / "dashboard.html"
+        if not html_path.is_file():
+            return HTMLResponse("<h1>LVHub Dashboard</h1>", status_code=200)
+        return HTMLResponse(html_path.read_text(encoding="utf-8"), status_code=200)
+
+    @application.get("/api/health")
+    async def api_health() -> dict[str, object]:
+        snap = monitor.snapshot()
+        state_file = cfg.processed_data_dir / "scheduler_state.json"
+        last_run_at = None
+        if state_file.is_file():
+            try:
+                last_run_at = json.loads(state_file.read_text(encoding="utf-8")).get("last_run_at")
+            except Exception:
+                last_run_at = None
+        return {
+            "status": snap.overall_status.value,
+            "last_run_at": last_run_at,
+            "agents": [c.model_dump(mode="json") for c in snap.components],
+        }
+
+    @application.get("/api/status")
+    async def api_status() -> dict[str, object]:
+        snap = monitor.snapshot()
+        gate_v2 = ReleaseGateV2(
+            raw_market_dir=cfg.data_dir / "raw" / "market",
+            gate_state_dir=cfg.processed_data_dir / "gate",
+        )
+        return {
+            "overall_status": snap.overall_status.value,
+            "agents": [c.model_dump(mode="json") for c in snap.components],
+            "data_freshness": [d.model_dump(mode="json") for d in snap.data_freshness],
+            "gate_status": gate_v2.latest_status(),
+        }
+
+    @application.get("/api/trend/latest")
+    async def api_trend_latest(symbol: str = "NIFTY") -> dict[str, object]:
+        history = _load_json_history(cfg.processed_data_dir / "trends", days=1)
+        if not history:
+            return {"status": "empty", "symbol": symbol.upper()}
+        latest = history[0]
+        reports = latest.get("reports")
+        if isinstance(reports, dict) and symbol.upper() in reports:
+            return {"date": latest.get("date"), "report": reports[symbol.upper()]}
+        return latest
+
+    @application.get("/api/trend/history")
+    async def api_trend_history(days: int = Query(default=7, ge=1, le=365), symbol: str = "NIFTY") -> dict[str, object]:
+        raw_items = _load_json_history(cfg.processed_data_dir / "trends", days=days)
+        flattened: list[dict[str, object]] = []
+        for item in reversed(raw_items):
+            reports = item.get("reports")
+            if isinstance(reports, dict) and symbol.upper() in reports:
+                flattened.append(reports[symbol.upper()])
+            else:
+                flattened.append(item)
+        return {"days": days, "symbol": symbol.upper(), "history": flattened}
+
+    @application.get("/api/sentiment/latest")
+    async def api_sentiment_latest() -> dict[str, object]:
+        history = _load_json_history(cfg.processed_data_dir / "sentiment", days=1)
+        if not history:
+            return {"status": "empty"}
+        return history[0]
+
+    @application.get("/api/sentiment/history")
+    async def api_sentiment_history(days: int = Query(default=7, ge=1, le=365)) -> dict[str, object]:
+        raw_items = _load_json_history(cfg.processed_data_dir / "sentiment", days=days)
+        reports = [item.get("report", item) for item in reversed(raw_items)]
+        return {"days": days, "history": reports}
+
+    @application.get("/api/brief/latest")
+    async def api_brief_latest() -> dict[str, object]:
+        latest_path = cfg.processed_data_dir / "briefs" / "latest.json"
+        if latest_path.is_file():
+            return json.loads(latest_path.read_text(encoding="utf-8"))
+        history = _load_json_history(cfg.processed_data_dir / "briefs", days=1)
+        return history[0] if history else {"status": "empty"}
+
+    @application.get("/api/brief/history")
+    async def api_brief_history(days: int = Query(default=7, ge=1, le=365)) -> dict[str, object]:
+        items = _load_json_history(cfg.processed_data_dir / "briefs", days=days)
+        return {"days": days, "history": items}
+
+    @application.post("/api/brief/run", dependencies=[Depends(verify_api_key)])
+    async def api_brief_run(symbol: str = "NIFTY") -> dict[str, object]:
+        manager_v2 = ResearchManagerV2(settings=cfg)
+        res = await manager_v2.run_daily_research(symbol=symbol)
+        return {
+            "brief": res["brief"].to_dict(),
+            "gate_result": res["gate_result"],
+            "timings_ms": res["timings_ms"],
+            "brief_path": res["brief_path"],
+        }
+
+    @application.get("/api/gate/status")
+    async def api_gate_status() -> dict[str, object]:
+        gate_v2 = ReleaseGateV2(
+            raw_market_dir=cfg.data_dir / "raw" / "market",
+            gate_state_dir=cfg.processed_data_dir / "gate",
+        )
+        return gate_v2.latest_status() or {"status": "empty"}
+
+    @application.post("/api/gate/approve", dependencies=[Depends(verify_api_key)])
+    async def api_gate_approve(brief_id: str | None = None, reviewer: str = "portal") -> dict[str, object]:
+        gate_v2 = ReleaseGateV2(
+            raw_market_dir=cfg.data_dir / "raw" / "market",
+            gate_state_dir=cfg.processed_data_dir / "gate",
+        )
+        target_id = brief_id
+        if not target_id:
+            latest = gate_v2.latest_status()
+            if not latest or "brief_id" not in latest:
+                raise HTTPException(status_code=404, detail="No ReleaseGateV2 record found")
+            target_id = str(latest["brief_id"])
+        try:
+            return gate_v2.approve(target_id, reviewer=reviewer)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @application.get("/api/export/csv")
+    async def api_export_csv(
+        type: str = Query(default="trend", pattern="^(trend|sentiment|feedback)$"),
+        days: int = Query(default=30, ge=1, le=365),
+        symbol: str = "NIFTY",
+    ) -> Response:
+        buf = io.StringIO()
+        if type == "trend":
+            rows = (await api_trend_history(days=days, symbol=symbol))["history"]
+            fieldnames = ["date", "symbol", "trend", "confidence", "ema20", "ema50", "rsi14", "atr14", "adx14", "macd_histogram"]
+        elif type == "sentiment":
+            rows = (await api_sentiment_history(days=days))["history"]
+            fieldnames = ["date", "overall_sentiment", "overall_score", "article_count", "vs_yesterday"]
+        else:
+            reader = TradeReader(cfg.lvtrade_db_path)
+            rows = reader.get_recent_trades(days=days)
+            fieldnames = ["id", "symbol", "side", "strategy_name", "qty", "entry_price", "exit_price", "gross_pnl", "charges", "net_pnl", "status"]
+
+        writer = csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="ignore")
+        writer.writeheader()
+        for r in rows:
+            if isinstance(r, dict):
+                writer.writerow(r)
+
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="lvhub_{type}_{days}d.csv"'},
+        )
 
     return application
 
