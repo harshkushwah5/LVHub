@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -69,6 +70,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Delete("/watchlist/:symbol", adminMW, h.DeleteWatchlist)
 
 	// Week 3 Endpoints
+	api.Get("/realtime/quotes", h.GetRealtimeQuotes)
 	api.Get("/realtime/ticks/:symbol", h.GetRealtimeTicks)
 	api.Get("/realtime/oi-changes/:symbol", h.GetRealtimeOIChanges)
 	api.Get("/mtf/:symbol", h.GetMTF)
@@ -134,6 +136,19 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 			defer h.sseLimiter.Release(ip)
 		}
 		return h.SSEHandler(c)
+	})
+
+	// Week 4 Day 7: Static Dashboard UI
+	if h.cfAccess != nil {
+		app.Use("/ui", h.cfAccess.Middleware())
+	}
+	staticDir := "./internal/api/static"
+	if _, err := os.Stat(staticDir); err != nil {
+		staticDir = "./static"
+	}
+	app.Static("/ui", staticDir)
+	app.Get("/", func(c *fiber.Ctx) error {
+		return c.Redirect("/ui/", fiber.StatusFound)
 	})
 
 	return app
