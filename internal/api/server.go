@@ -49,6 +49,23 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Post("/watchlist", h.PostWatchlist)
 	api.Delete("/watchlist/:symbol", h.DeleteWatchlist)
 
+	// Week 3 Endpoints
+	api.Get("/realtime/ticks/:symbol", h.GetRealtimeTicks)
+	api.Get("/realtime/oi-changes/:symbol", h.GetRealtimeOIChanges)
+	api.Get("/mtf/:symbol", h.GetMTF)
+	api.Get("/greeks/:symbol", h.GetGreeks)
+	api.Get("/correlation", h.GetCorrelation)
+	api.Get("/vix", h.GetVIX)
+	api.Get("/session-profiles", h.GetSessionProfiles)
+	api.Get("/risk/state", h.GetRiskState)
+	api.Post("/risk/killswitch/reset", h.PostRiskKillSwitchReset)
+	api.Get("/reports/daily", h.GetDailyReport)
+	api.Get("/reports/weekly", h.GetWeeklyReports)
+	api.Get("/export/trades", h.ExportTradesCSV)
+	api.Get("/export/signals", h.ExportSignalsCSV)
+	api.Get("/export/options", h.ExportOptionsCSV)
+	api.Get("/events/stream", h.SSEHandler)
+
 	return app
 }
 

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"strconv"
 	"strings"
 	"time"
@@ -9,18 +10,25 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/harshkushwah5/LVHub/internal/backtest"
+	"github.com/harshkushwah5/LVHub/internal/correlation"
+	"github.com/harshkushwah5/LVHub/internal/eventbus"
 	"github.com/harshkushwah5/LVHub/internal/learning"
+	"github.com/harshkushwah5/LVHub/internal/reports"
+	"github.com/harshkushwah5/LVHub/internal/risk"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 	"github.com/harshkushwah5/LVHub/internal/watchlist"
 )
 
-// Handlers implements the Fiber REST API endpoints (Week 1 + Week 2).
+// Handlers implements the Fiber REST API endpoints (Week 1 + Week 2 + Week 3).
 type Handlers struct {
 	store     *storage.Store
 	startedAt time.Time
 	tracker   *learning.PatternTracker
 	wl        *watchlist.WatchlistManager
 	btEngine  *backtest.BacktestEngine
+	bus       *eventbus.EventBus
+	riskMgr   *risk.RiskManagerV2
+	vix       *correlation.VIXAnalyzer
 }
 
 // NewHandlers constructs Handlers.
@@ -37,6 +45,20 @@ func NewHandlers(store *storage.Store) *Handlers {
 		tracker:   tr,
 		wl:        wm,
 		btEngine:  backtest.NewBacktestEngine(nil, zerolog.Nop()),
+		vix:       correlation.NewVIXAnalyzer(nil),
+	}
+}
+
+// AttachWeek3 wires EventBus, RiskManagerV2, and VIXAnalyzer into Handlers.
+func (h *Handlers) AttachWeek3(bus *eventbus.EventBus, rm *risk.RiskManagerV2, vix *correlation.VIXAnalyzer) {
+	if bus != nil {
+		h.bus = bus
+	}
+	if rm != nil {
+		h.riskMgr = rm
+	}
+	if vix != nil {
+		h.vix = vix
 	}
 }
 
@@ -248,4 +270,205 @@ func (h *Handlers) DeleteWatchlist(c *fiber.Ctx) error {
 		}
 	}
 	return c.JSON(fiber.Map{"status": "removed", "symbol": sym})
+}
+
+// GetRealtimeTicks handles GET /api/realtime/ticks/:symbol?limit=100.
+func (h *Handlers) GetRealtimeTicks(c *fiber.Ctx) error {
+	sym := strings.ToUpper(c.Params("symbol"))
+	limit, _ := strconv.Atoi(c.Query("limit", "100"))
+	if h.store == nil {
+		return c.JSON(fiber.Map{"symbol": sym, "ticks": []any{}})
+	}
+	ticks, err := h.store.GetRecentTicks(c.Context(), sym, limit)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"symbol": sym, "ticks": ticks})
+}
+
+// GetRealtimeOIChanges handles GET /api/realtime/oi-changes/:symbol?hours=1.
+func (h *Handlers) GetRealtimeOIChanges(c *fiber.Ctx) error {
+	sym := strings.ToUpper(c.Params("symbol"))
+	hours, _ := strconv.Atoi(c.Query("hours", "1"))
+	if hours <= 0 {
+		hours = 1
+	}
+	if h.store == nil {
+		return c.JSON(fiber.Map{"symbol": sym, "changes": []any{}})
+	}
+	changes, err := h.store.GetRecentOIChanges(c.Context(), sym, time.Now().UTC().Add(-time.Duration(hours)*time.Hour))
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"symbol": sym, "changes": changes})
+}
+
+// GetMTF handles GET /api/mtf/:symbol.
+func (h *Handlers) GetMTF(c *fiber.Ctx) error {
+	sym := strings.ToUpper(c.Params("symbol"))
+	if h.store == nil {
+		return c.JSON(fiber.Map{"symbol": sym, "mtf": nil})
+	}
+	mtf, err := h.store.GetLatestMTF(c.Context(), sym)
+	if err != nil {
+		return c.JSON(fiber.Map{"symbol": sym, "mtf": nil})
+	}
+	return c.JSON(fiber.Map{"symbol": sym, "mtf": mtf})
+}
+
+// GetGreeks handles GET /api/greeks/:symbol?expiry=YYYY-MM-DD.
+func (h *Handlers) GetGreeks(c *fiber.Ctx) error {
+	sym := strings.ToUpper(c.Params("symbol"))
+	expStr := c.Query("expiry", time.Now().UTC().Format("2006-01-02"))
+	exp, err := time.Parse("2006-01-02", expStr)
+	if err != nil {
+		exp = time.Now().UTC()
+	}
+	if h.store == nil {
+		return c.JSON(fiber.Map{"symbol": sym, "greeks": []any{}})
+	}
+	rows, err := h.store.GetLatestGreeks(c.Context(), sym, exp)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"symbol": sym, "expiry": exp.Format("2006-01-02"), "greeks": rows})
+}
+
+// GetCorrelation handles GET /api/correlation.
+func (h *Handlers) GetCorrelation(c *fiber.Ctx) error {
+	if h.store == nil {
+		return c.JSON(fiber.Map{"correlations": []any{}})
+	}
+	corrs, err := h.store.GetCorrelations(c.Context())
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"correlations": corrs})
+}
+
+// GetVIX handles GET /api/vix.
+func (h *Handlers) GetVIX(c *fiber.Ctx) error {
+	if h.vix == nil {
+		return c.JSON(fiber.Map{"regime": "normal", "velocity": 0.0})
+	}
+	return c.JSON(fiber.Map{"regime": h.vix.GetRegime(), "velocity": h.vix.GetVelocity()})
+}
+
+// GetSessionProfiles handles GET /api/session-profiles.
+func (h *Handlers) GetSessionProfiles(c *fiber.Ctx) error {
+	if h.store == nil {
+		return c.JSON(fiber.Map{"sessions": []any{}})
+	}
+	profs, err := h.store.GetAllSessionProfiles(c.Context())
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"sessions": profs})
+}
+
+// GetRiskState handles GET /api/risk/state.
+func (h *Handlers) GetRiskState(c *fiber.Ctx) error {
+	if h.store != nil {
+		if st, err := h.store.GetRiskState(c.Context(), time.Now().UTC()); err == nil && st != nil {
+			return c.JSON(st)
+		}
+	}
+	if h.riskMgr != nil {
+		active, reason, _ := h.riskMgr.CheckKillSwitch(c.Context())
+		return c.JSON(fiber.Map{"kill_switch_active": active, "kill_switch_reason": reason})
+	}
+	return c.JSON(fiber.Map{"kill_switch_active": false})
+}
+
+// PostRiskKillSwitchReset handles POST /api/risk/killswitch/reset.
+func (h *Handlers) PostRiskKillSwitchReset(c *fiber.Ctx) error {
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	_ = c.BodyParser(&body)
+	if body.Reason == "" {
+		body.Reason = "manual admin reset"
+	}
+	if h.riskMgr != nil {
+		if err := h.riskMgr.ResetKillSwitch(c.Context(), body.Reason); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+	}
+	return c.JSON(fiber.Map{"status": "reset", "reason": body.Reason})
+}
+
+// GetDailyReport handles GET /api/reports/daily?date=YYYY-MM-DD.
+func (h *Handlers) GetDailyReport(c *fiber.Ctx) error {
+	dStr := c.Query("date", time.Now().UTC().Format("2006-01-02"))
+	d, err := time.Parse("2006-01-02", dStr)
+	if err != nil {
+		d = time.Now().UTC()
+	}
+	if h.store == nil {
+		return c.JSON(fiber.Map{"date": d.Format("2006-01-02"), "report": nil})
+	}
+	rep, err := h.store.GetDailyReport(c.Context(), d)
+	if err != nil {
+		return c.JSON(fiber.Map{"date": d.Format("2006-01-02"), "report": nil})
+	}
+	return c.JSON(rep)
+}
+
+// GetWeeklyReports handles GET /api/reports/weekly?limit=4.
+func (h *Handlers) GetWeeklyReports(c *fiber.Ctx) error {
+	limit, _ := strconv.Atoi(c.Query("limit", "4"))
+	if h.store == nil {
+		return c.JSON(fiber.Map{"reports": []any{}})
+	}
+	reps, err := h.store.GetWeeklyReports(c.Context(), limit)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"reports": reps})
+}
+
+// ExportTradesCSV handles GET /api/export/trades?from=...&to=...
+func (h *Handlers) ExportTradesCSV(c *fiber.Ctx) error {
+	from, to := parseDateRange(c)
+	var buf bytes.Buffer
+	if err := reports.ExportTrades(c.Context(), h.store, from, to, &buf); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	c.Set("Content-Type", "text/csv")
+	return c.SendString(buf.String())
+}
+
+// ExportSignalsCSV handles GET /api/export/signals?from=...&to=...
+func (h *Handlers) ExportSignalsCSV(c *fiber.Ctx) error {
+	from, to := parseDateRange(c)
+	var buf bytes.Buffer
+	if err := reports.ExportSignals(c.Context(), h.store, from, to, &buf); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	c.Set("Content-Type", "text/csv")
+	return c.SendString(buf.String())
+}
+
+// ExportOptionsCSV handles GET /api/export/options?symbol=NIFTY.
+func (h *Handlers) ExportOptionsCSV(c *fiber.Ctx) error {
+	sym := strings.ToUpper(c.Query("symbol", "NIFTY"))
+	var buf bytes.Buffer
+	if err := reports.ExportOptionsSnapshots(c.Context(), h.store, sym, &buf); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	c.Set("Content-Type", "text/csv")
+	return c.SendString(buf.String())
+}
+
+func parseDateRange(c *fiber.Ctx) (time.Time, time.Time) {
+	var from, to time.Time
+	if f := c.Query("from"); f != "" {
+		from, _ = time.Parse("2006-01-02", f)
+	}
+	if tStr := c.Query("to"); tStr != "" {
+		if t, err := time.Parse("2006-01-02", tStr); err == nil {
+			to = t.Add(24*time.Hour - time.Second)
+		}
+	}
+	return from, to
 }

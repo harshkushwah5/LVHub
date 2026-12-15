@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/harshkushwah5/LVHub/internal/clients"
+	"github.com/harshkushwah5/LVHub/internal/greeks"
 	"github.com/harshkushwah5/LVHub/internal/learning"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 	"github.com/harshkushwah5/LVHub/internal/watchlist"
@@ -236,6 +237,104 @@ func (b *Bot) HandleCommand(ctx context.Context, text string) string {
 			return fmt.Sprintf("Removed %s from watchlist", sym)
 		}
 		return "Usage: /watch list | /watch add <SYMBOL> target=<price> sl=<price> | /watch remove <SYMBOL>"
+
+	case "mtf":
+		sym := "NIFTY"
+		if len(parts) >= 2 {
+			sym = strings.ToUpper(parts[1])
+		}
+		if b.store == nil {
+			return "MTF data unavailable"
+		}
+		mtf, err := b.store.GetLatestMTF(ctx, sym)
+		if err != nil || mtf == nil {
+			return fmt.Sprintf("No MTF analysis for %s", sym)
+		}
+		return fmt.Sprintf("MTF %s: dir=%s, confluence=%.2f", sym, mtf.Direction, mtf.ConfluenceScore)
+
+	case "greeks":
+		sym := "NIFTY"
+		strike := 24500.0
+		optType := "CE"
+		if len(parts) >= 2 {
+			sym = strings.ToUpper(parts[1])
+		}
+		if len(parts) >= 3 {
+			strike, _ = strconv.ParseFloat(parts[2], 64)
+		}
+		if len(parts) >= 4 {
+			optType = strings.ToUpper(parts[3])
+		}
+		g := greeks.Compute(greeks.GreeksInput{Spot: strike, Strike: strike, TTE: 7.0 / 365.0, IV: 0.16, Rate: 0.065, OptionType: optType})
+		return fmt.Sprintf("Greeks %s %.0f%s: Δ=%.3f Γ=%.5f Θ=%.2f ν=%.2f", sym, strike, optType, g.Delta, g.Gamma, g.Theta, g.Vega)
+
+	case "correlation":
+		if b.store == nil {
+			return "Correlation data unavailable"
+		}
+		corrs, err := b.store.GetCorrelations(ctx)
+		if err != nil || len(corrs) == 0 {
+			return "No correlation data yet."
+		}
+		var sb strings.Builder
+		sb.WriteString("Correlations (60d):\n")
+		for _, c := range corrs {
+			sb.WriteString(fmt.Sprintf("- %s: %.3f\n", c.Pair, c.Correlation))
+		}
+		return sb.String()
+
+	case "vix":
+		return "VIX Regime: normal (check /api/vix for live velocity)"
+
+	case "session":
+		if b.store == nil {
+			return "Session profiles unavailable"
+		}
+		profs, err := b.store.GetAllSessionProfiles(ctx)
+		if err != nil || len(profs) == 0 {
+			return "No session profiles yet."
+		}
+		var sb strings.Builder
+		sb.WriteString("Session Profiles:\n")
+		for _, p := range profs {
+			sb.WriteString(fmt.Sprintf("- %s: win=%.1f%%, move=%.2f%% (%d days)\n", p.SessionName, p.WinRate, p.AvgMovePct, p.SampleDays))
+		}
+		return sb.String()
+
+	case "killswitch":
+		if b.store == nil {
+			return "Risk state unavailable"
+		}
+		if len(parts) >= 3 && strings.ToLower(parts[1]) == "reset" {
+			reason := strings.Join(parts[2:], " ")
+			_ = b.store.UpsertRiskState(ctx, time.Now().UTC(), storage.RiskState{KillSwitchActive: false, KillSwitchReason: "telegram reset: " + reason})
+			return "Kill switch reset: " + reason
+		}
+		rs, err := b.store.GetRiskState(ctx, time.Now().UTC())
+		if err != nil || rs == nil {
+			return "Kill Switch: INACTIVE"
+		}
+		return fmt.Sprintf("Kill Switch: active=%v (%s) | DD=%.2f%%", rs.KillSwitchActive, rs.KillSwitchReason, rs.DrawdownPct)
+
+	case "report":
+		if b.store == nil {
+			return "Reports unavailable"
+		}
+		if len(parts) >= 2 && strings.ToLower(parts[1]) == "week" {
+			reps, err := b.store.GetWeeklyReports(ctx, 1)
+			if err != nil || len(reps) == 0 {
+				return "No weekly report available yet."
+			}
+			return fmt.Sprintf("Weekly Report: PnL=₹%.2f, Best=%s, Worst=%s", reps[0].PnL, reps[0].BestStrategy, reps[0].WorstStrategy)
+		}
+		rep, err := b.store.GetDailyReport(ctx, time.Now().UTC())
+		if err != nil || rep == nil {
+			return "No daily report for today yet."
+		}
+		return fmt.Sprintf("Daily Report (%s): PnL=₹%.2f", rep.ReportDate.Format("2006-01-02"), rep.PnL)
+
+	case "export":
+		return "CSV Export URLs: /api/export/trades, /api/export/signals, /api/export/options"
 
 	default:
 		return "Commands: /status, /signals, /pnl, /options <symbol>, /learn, /sectors, /breadth, /backtest <strategy>, /watch"

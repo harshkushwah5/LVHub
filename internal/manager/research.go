@@ -12,7 +12,10 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/agents"
 	"github.com/harshkushwah5/LVHub/internal/bridge"
 	"github.com/harshkushwah5/LVHub/internal/clients"
+	"github.com/harshkushwah5/LVHub/internal/entry"
+	"github.com/harshkushwah5/LVHub/internal/eventbus"
 	"github.com/harshkushwah5/LVHub/internal/gate"
+	"github.com/harshkushwah5/LVHub/internal/risk"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 )
 
@@ -30,12 +33,22 @@ type ConsensusResult struct {
 
 // ResearchManager runs all 4 agents concurrently via errgroup, builds consensus, gates, and notifies.
 type ResearchManager struct {
-	agents   []agents.Agent
-	store    *storage.Store
-	gate     *gate.ReleaseGate
-	bridge   *bridge.LVTradeBridge
-	telegram *clients.TelegramClient
-	chatID   string
+	agents     []agents.Agent
+	store      *storage.Store
+	gate       *gate.ReleaseGate
+	bridge     *bridge.LVTradeBridge
+	telegram   *clients.TelegramClient
+	chatID     string
+	bus        *eventbus.EventBus
+	riskMgr    *risk.RiskManagerV2
+	smartEntry *entry.SmartEntry
+}
+
+// AttachWeek3 wires EventBus, RiskManagerV2, and SmartEntry into ResearchManager.
+func (m *ResearchManager) AttachWeek3(bus *eventbus.EventBus, rm *risk.RiskManagerV2, se *entry.SmartEntry) {
+	m.bus = bus
+	m.riskMgr = rm
+	m.smartEntry = se
 }
 
 // NewResearchManager constructs a ResearchManager.
@@ -97,6 +110,12 @@ func EvaluateConsensus(reports []*agents.AgentReport) ConsensusResult {
 
 // RunCycle runs all agents concurrently (individual errors do not abort other agents).
 func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error) {
+	if m.riskMgr != nil {
+		if active, reason, _ := m.riskMgr.CheckKillSwitch(ctx); active {
+			return ConsensusResult{Direction: "neutral", Timestamp: time.Now().UTC()}, fmt.Errorf("kill switch active: %s", reason)
+		}
+	}
+
 	g, gctx := errgroup.WithContext(ctx)
 	var mu sync.Mutex
 	reports := make([]*agents.AgentReport, 0, len(m.agents))
@@ -129,6 +148,20 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 	}
 
 	if cons.ConsensusReached && m.gate != nil {
+		if m.bus != nil {
+			_ = m.bus.Publish(ctx, eventbus.NewSignalFiredEvent("NIFTY", cons.Direction, cons.AvgConfidence))
+		}
+		if m.smartEntry != nil {
+			ec := m.smartEntry.Check(ctx, entry.EntryCandidate{
+				Symbol:        "NIFTY",
+				Direction:     cons.Direction,
+				LTP:           100.0,
+				MTFConfluence: cons.AvgConfidence,
+			})
+			if !ec.Passed {
+				return cons, nil
+			}
+		}
 		var dailyLoss float64
 		if m.store != nil {
 			if pnl, err := m.store.GetDailyPnL(ctx); err == nil && pnl < 0 {
