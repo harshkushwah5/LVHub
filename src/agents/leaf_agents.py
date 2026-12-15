@@ -117,6 +117,7 @@ class MarketTrendAgent(BaseAgent):
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> TrendSignal:
         """Analyze market trend and regime from OHLCV bars."""
+
         async def _work() -> TrendSignal:
             return analyze_trend(
                 TrendRequest(
@@ -132,7 +133,9 @@ class MarketTrendAgent(BaseAgent):
             action="analyze_market_trend",
             data_sources=["shared_core.market_ohlcv"],
             fn=_work,
-            summary_fn=lambda s: f"direction={s.direction.value}, regime={s.regime.value}, conf={s.confidence}",
+            summary_fn=lambda s: (
+                f"direction={s.direction.value}, regime={s.regime.value}, conf={s.confidence}"
+            ),
         )
 
 
@@ -207,7 +210,9 @@ class NewsSentimentAgent(BaseAgent):
                     }
                 )
             avg_score = round(sum(a["score"] for a in articles) / len(articles), 4) if articles else 0.0
-            overall_label = "BULLISH" if avg_score >= 0.15 else ("BEARISH" if avg_score <= -0.15 else "NEUTRAL")
+            overall_label = (
+                "BULLISH" if avg_score >= 0.15 else ("BEARISH" if avg_score <= -0.15 else "NEUTRAL")
+            )
             sentiment_bundle = {
                 "overall_score": avg_score,
                 "overall_label": overall_label,
@@ -296,9 +301,7 @@ class HistoricalDataAgent(BaseAgent):
         self.lvtrade_db_path = Path(lvtrade_db_path) if lvtrade_db_path is not None else None
 
     @staticmethod
-    def _read_lvtrade_trades_sync(
-        db_path: Path, table_name: str | None = None
-    ) -> list[dict[str, Any]]:
+    def _read_lvtrade_trades_sync(db_path: Path, table_name: str | None = None) -> list[dict[str, Any]]:
         """Open LVTrade SQLite database in read-only mode and normalize trade rows."""
         if not db_path.is_file():
             raise FileNotFoundError(f"LVTrade database not found: {db_path}")
@@ -308,10 +311,7 @@ class HistoricalDataAgent(BaseAgent):
         conn.row_factory = sqlite3.Row
         try:
             tables = [
-                r[0]
-                for r in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                ).fetchall()
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             ]
             if not tables:
                 return []
@@ -324,10 +324,7 @@ class HistoricalDataAgent(BaseAgent):
                         break
             if target_table is None:
                 for tbl in tables:
-                    cols = {
-                        c[1].lower()
-                        for c in conn.execute(f'PRAGMA table_info("{tbl}")').fetchall()
-                    }
+                    cols = {c[1].lower() for c in conn.execute(f'PRAGMA table_info("{tbl}")').fetchall()}
                     if cols & {"pnl", "net_pnl", "realized_pnl"}:
                         target_table = tbl
                         break
@@ -370,10 +367,7 @@ class HistoricalDataAgent(BaseAgent):
         conn.row_factory = sqlite3.Row
         try:
             tables = {
-                r[0]
-                for r in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                ).fetchall()
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             }
             if "daily_summary" not in tables:
                 return []
@@ -382,9 +376,7 @@ class HistoricalDataAgent(BaseAgent):
         finally:
             conn.close()
 
-    async def fetch_lvtrade_daily_summary(
-        self, db_path: str | Path | None = None
-    ) -> list[dict[str, Any]]:
+    async def fetch_lvtrade_daily_summary(self, db_path: str | Path | None = None) -> list[dict[str, Any]]:
         """Fetch daily_summary rows from LVTrade's SQLite database in read-only mode."""
         resolved = Path(db_path) if db_path is not None else self.lvtrade_db_path
         if resolved is None:
@@ -411,8 +403,7 @@ class HistoricalDataAgent(BaseAgent):
             by_strategy_groups[str(trade.get("strategy") or "default")].append(trade)
 
         by_strategy = {
-            strat: _compute_group_stats(group)
-            for strat, group in sorted(by_strategy_groups.items())
+            strat: _compute_group_stats(group) for strat, group in sorted(by_strategy_groups.items())
         }
         return {
             **overall,
@@ -451,6 +442,7 @@ class HistoricalDataAgent(BaseAgent):
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> dict[str, Any]:
         """Clean OHLCV bars, compute features, publish quality status, and optionally mine LVTrade DB."""
+
         async def _work() -> dict[str, Any]:
             raw_df = bars_to_dataframe(task.bars)
             cleaned_df = clean_ohlcv_dataframe(raw_df)
@@ -495,6 +487,7 @@ class StrategyTestingAgent(BaseAgent):
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> BacktestResult:
         """Backtest the default EMA/RSI strategy on task OHLCV bars and persist if DB configured."""
+
         async def _work() -> BacktestResult:
             result = run_strategy_backtest(
                 BacktestRequest(
@@ -514,7 +507,9 @@ class StrategyTestingAgent(BaseAgent):
             action="backtest_strategy",
             data_sources=["shared_core.market_ohlcv"],
             fn=_work,
-            summary_fn=lambda b: f"strategy={b.strategy_name}, sharpe={b.annualized_sharpe}, passed={b.passed_validation}",
+            summary_fn=lambda b: (
+                f"strategy={b.strategy_name}, sharpe={b.annualized_sharpe}, passed={b.passed_validation}"
+            ),
         )
 
     async def compare_strategies(
@@ -655,7 +650,9 @@ class StrategyTestingAgent(BaseAgent):
                 raw_win = float(row["win_pct"]) / 100.0
             normalized.append(
                 {
-                    "strategy_name": str(row.get("strategy_name") or row.get("strategy") or "lvtrade_strategy"),
+                    "strategy_name": str(
+                        row.get("strategy_name") or row.get("strategy") or "lvtrade_strategy"
+                    ),
                     "total_trades": int(float(row.get("total_trades") or row.get("trades") or 0)),
                     "win_rate": round(float(raw_win or 0.0), 4),
                     "net_pnl": float(row.get("net_pnl") or 0.0),
@@ -679,6 +676,7 @@ class RiskAgent(BaseAgent):
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> RiskSizingRecommendation:
         """Compute VaR, drawdown risk, and fractional Kelly position sizing."""
+
         async def _work() -> RiskSizingRecommendation:
             df = bars_to_dataframe(task.bars)
             returns = df["close"].pct_change().dropna().tolist()
@@ -718,6 +716,7 @@ class TradeAnalysisAgent(BaseAgent):
 
     async def run(self, task: ResearchTaskRequest, correlation_id: str) -> dict[str, Any]:
         """Mine historical trade logs and merge live LVTrade execution feedback."""
+
         async def _work() -> dict[str, Any]:
             if not task.trades:
                 insight = StrategyMiningInsight(
@@ -762,5 +761,7 @@ class TradeAnalysisAgent(BaseAgent):
             action="analyze_trades_and_execution_feedback",
             data_sources=["shared_core.bot_trade_logs", "shared_core.execution_feedback"],
             fn=_work,
-            summary_fn=lambda d: f"trades={d['trade_insight']['total_trades']}, feedbacks={d['execution_feedback']['total_feedbacks']}",
+            summary_fn=lambda d: (
+                f"trades={d['trade_insight']['total_trades']}, feedbacks={d['execution_feedback']['total_feedbacks']}"
+            ),
         )

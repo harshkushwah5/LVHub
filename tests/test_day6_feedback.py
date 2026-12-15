@@ -123,12 +123,34 @@ def test_end_to_end_feedback_cycle_and_report_section(tmp_path: Path) -> None:
     tracker = PerformanceTracker(core)
 
     recommendations = [
-        {"recommendation_id": "rec-a", "symbol": "INFY", "strategy_name": "atr_trailing", "recommended_entry": 1800.0},
-        {"recommendation_id": "rec-b", "symbol": "HDFCBANK", "strategy_name": "atr_trailing", "recommended_entry": 1700.0},
+        {
+            "recommendation_id": "rec-a",
+            "symbol": "INFY",
+            "strategy_name": "atr_trailing",
+            "recommended_entry": 1800.0,
+        },
+        {
+            "recommendation_id": "rec-b",
+            "symbol": "HDFCBANK",
+            "strategy_name": "atr_trailing",
+            "recommended_entry": 1700.0,
+        },
     ]
     executed_trades = [
-        {"recommendation_id": "rec-a", "symbol": "INFY", "entry_price": 1802.0, "exit_price": 1840.0, "actual_pnl": 380.0},
-        {"recommendation_id": "rec-b", "symbol": "HDFCBANK", "entry_price": 1701.0, "exit_price": 1720.0, "actual_pnl": 190.0},
+        {
+            "recommendation_id": "rec-a",
+            "symbol": "INFY",
+            "entry_price": 1802.0,
+            "exit_price": 1840.0,
+            "actual_pnl": 380.0,
+        },
+        {
+            "recommendation_id": "rec-b",
+            "symbol": "HDFCBANK",
+            "entry_price": 1701.0,
+            "exit_price": 1720.0,
+            "actual_pnl": 190.0,
+        },
     ]
 
     reconciled = asyncio.run(ingester.ingest(recommendations, executed_trades=executed_trades))

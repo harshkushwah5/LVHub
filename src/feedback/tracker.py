@@ -68,11 +68,7 @@ class PerformanceTracker:
         avg_latency = sum(float(r.get("latency_seconds", 0.0)) for r in executed) / len(executed)
         total_pnl = sum(float(r.get("actual_pnl", 0.0)) for r in executed)
 
-        rolling_rows = [
-            r
-            for r in executed
-            if (_parse_iso(r.get("executed_at")) or ref_now) >= cutoff_30d
-        ]
+        rolling_rows = [r for r in executed if (_parse_iso(r.get("executed_at")) or ref_now) >= cutoff_30d]
         rolling_wins = sum(1 for r in rolling_rows if float(r.get("actual_pnl", 0.0)) > 0)
         rolling_hit = rolling_wins / len(rolling_rows) if rolling_rows else 0.0
 
@@ -80,9 +76,7 @@ class PerformanceTracker:
         for r in executed:
             sym_slip[str(r.get("symbol", "")).upper()].append(abs(float(r.get("slippage_bps", 0.0))))
         high_slip_syms = sorted(
-            sym
-            for sym, vals in sym_slip.items()
-            if vals and (sum(vals) / len(vals)) > self.high_slippage_bps
+            sym for sym, vals in sym_slip.items() if vals and (sum(vals) / len(vals)) > self.high_slippage_bps
         )
 
         return {

@@ -69,10 +69,7 @@ def aggregate_sentiment(
         for sec in matched_sectors:
             sector_scores[sec].append(score_val)
 
-    sector_sentiment = {
-        sec: round(sum(vals) / len(vals), 4)
-        for sec, vals in sorted(sector_scores.items())
-    }
+    sector_sentiment = {sec: round(sum(vals) / len(vals), 4) for sec, vals in sorted(sector_scores.items())}
 
     bullish_sorted = sorted(
         [a for a in articles if float(a.get("score", 0.0)) > 0],

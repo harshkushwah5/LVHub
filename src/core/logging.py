@@ -50,9 +50,7 @@ def configure_logging(
         log_path = Path(log_file)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         existing_files = {
-            getattr(h, "baseFilename", None)
-            for h in root.handlers
-            if isinstance(h, RotatingFileHandler)
+            getattr(h, "baseFilename", None) for h in root.handlers if isinstance(h, RotatingFileHandler)
         }
         if str(log_path.resolve()) not in existing_files:
             file_handler = RotatingFileHandler(

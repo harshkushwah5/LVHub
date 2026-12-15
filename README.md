@@ -1,138 +1,119 @@
-# LVHub — Multi-Agent Research Platform for LVTrade (v0.1.0)
+# LVHub — Multi-Agent Research Platform for LVTrade (`v0.2.0`)
 
-**LVHub** is a decoupled, multi-agent quantitative research platform supporting **LVTrade** (`D:\harsh\Trade tool`). It separates research, backtesting, news/sentiment analysis, and passive execution-feedback learning from live order execution, enforcing a strict two-stage **Release Gate** before any recommendation reaches LVTrade.
+**LVHub** is a decoupled, multi-agent quantitative research platform supporting **LVTrade** (`D:\harsh\Trade tool`). It connects real NSE market data (Angel One SmartAPI), real market news (Tavily + OpenAI `gpt-4o-mini`), read-only LVTrade execution feedback, a two-stage Release Gate, and a live web dashboard.
 
 ---
 
 ## Architecture Diagram
 
 ```text
-+-----------------------------------------------------------------------------+
-|                                  LVHub                                      |
-|                                                                             |
-|  +-----------------------+        +--------------------------------------+  |
-|  |   Research Manager    |------->|        Shared Research Core          |  |
-|  | (src/manager/         |        |  - PostgreSQL (asyncpg) / SQLite     |  |
-|  |  manager.py)          |        |  - Freshness & Quality (<5 min)      |  |
-|  +-----------+-----------+        |  - Execution Feedback & Confidence   |  |
-|              |                    +------------------+-------------------+  |
-|    +---------+---------+                             ^                      |
-|    v         v         v                             | (read-only)          |
-|  +-----+  +------+  +--------+               +-------+-------------------+  |
-|  |Hist.|  |News/ |  |Strategy|               |   LVTrade (Separate Repo) |  |
-|  |Data |  |Sent. |  |Testing |               |  - trades.db, fii_dii.csv |  |
-|  +--+--+  +--+---+  +---+----+               |  - trend_results/         |  |
-|     |        |          |                    +---------------------------+  |
-|     +--------+----------+                                                   |
-|              |                                                              |
-|              v                                                              |
-|  +-----------------------------------------------------------------------+  |
-|  |                 Release Gate (src/gate/release_gate.py)               |  |
-|  |  Gate 1: Data Quality + Min Sample Size + Sharpe/PF + Significance    |  |
-|  |  Gate 2: Human Approval (Portal API or CLI Prompt)                    |  |
-|  +----------------------------------+------------------------------------+  |
-|                                     |                                       |
-|                                     v                                       |
-|                    Daily Reports (data/processed/reports/)                  |
-|                    Append-Only Audit Log (LogAuditAnalyzer)                 |
-+-----------------------------------------------------------------------------+
++---------------------------------------------------------------------------------+
+|                              LVHub (v0.2.0)                                     |
+|                                                                                 |
+|  [16:00 IST] Daily Data Pipeline (src/data_ingestion/daily_pipeline.py)         |
+|    ├── AngelOneFetcher (SmartAPI, 1 req/s) ──> data/raw/market/{date}/*.csv     |
+|    └── TavilyNewsClient (URL dedup)        ──> data/raw/news/{date}/*.json      |
+|                                                                                 |
+|  [16:30 IST] ResearchManagerV2 (src/manager/manager.py)                         |
+|    ├── MarketTrendAgentV2 (EMA/RSI/ATR/ADX/MACD + Sector Rotation)              |
+|    ├── NewsSentimentAgentV2 (Batch gpt-4o-mini + keyword fallback)              |
+|    ├── FeedbackIngester + PerformanceTracker (Read-only LVTrade trades.db)      |
+|    └── DailyBriefSynthesizer (gpt-4o-mini) ──> DailyBrief                       |
+|                                                 |                               |
+|                                                 v                               |
+|                              ReleaseGateV2 (src/gate/release_gate.py)           |
+|                                ├── Gate 1: Freshness (<4h), Conf>30, No Errors  |
+|                                └── Gate 2: Human Approval / Telegram Ready      |
+|                                                 |                               |
+|                                                 v                               |
+|                   FastAPI + Vanilla HTML/Chart.js Dashboard (GET /)             |
++---------------------------------------------------------------------------------+
 ```
 
 ---
 
-## Step-by-Step Setup Guide
+## Setup Instructions (Real API Keys)
 
-1. **Clone the repository**
+1. **Clone & Create Virtual Environment**
    ```powershell
    git clone https://github.com/harshkushwah5/LVHub.git
    cd LVHub
-   ```
-2. **Create and activate a virtual environment**
-   ```powershell
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
-   ```
-3. **Install dependencies**
-   ```powershell
    pip install -r requirements.txt
    ```
-4. **Configure environment variables**
+
+2. **Configure `.env`**
    ```powershell
    Copy-Item .env.example .env
    ```
-   Edit `.env` (never commit `.env`):
-   ```env
-   DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/lvhub
-   TAVILY_API_KEY=tvly-...
-   OPENAI_API_KEY=sk-...
-   LVTRADE_DB_PATH=D:/harsh/Trade tool/data/trades.db
-   ```
-5. **Verify installation**
+   Fill in required keys in `.env` (never commit `.env`):
+   - **PostgreSQL**: `DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/lvhub`
+   - **Angel One (Read-Only)**: `LVTRADE_ENV_PATH=D:/harsh/Trade tool/.env` (reuses `ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_MPIN`, `ANGEL_TOTP_SECRET` without copying secrets)
+   - **Tavily Search**: `TAVILY_API_KEY=tvly-...`
+   - **OpenAI**: `OPENAI_API_KEY=sk-...` (`OPENAI_MODEL=gpt-4o-mini`)
+   - **LVTrade DB (Read-Only)**: `LVTRADE_DB_PATH=D:/harsh/Trade tool/data/trades.db`
+
+3. **Run with Docker**
    ```powershell
-   .\.venv\Scripts\python.exe -m pytest -q
+   docker compose up --build
    ```
 
 ---
 
 ## CLI Commands Reference
 
-Run commands via `python -m src.cli <command>`:
+Run via `python -m src.cli <command>`:
 
 | Command | Description |
 |---|---|
-| `run-historical [--db-path PATH]` | Run `HistoricalDataAgent` against LVTrade's read-only DB (or sample bars) and store stats. |
-| `run-strategy [--symbol SYM]` | Run 60/40 walk-forward validation across EMA crossover, Donchian, and ATR trailing; output MD & CSV reports. |
-| `run-tavily [--query Q] [--symbol SYM]` | Search Tavily, print top 3 results, and save raw JSON to `data/raw/`. |
-| `run-all [--symbol SYM] [--approve]` | Run full pipeline: Historical → News/Sentiment → Strategy → Release Gate → Feedback → Daily Report + Cost CSV. |
-| `status` | Display runtime health status for all 6 agents and persistence backend. |
-| `dashboard` | Show last run status, agent health, today's API usage, DB sizes, and next scheduled 16:00 IST run. |
+| `run [--symbol NIFTY]` | Run full `ResearchManagerV2` pipeline now (Data → Trend → Sentiment → Feedback → Synthesis → Gate). |
+| `brief` | Print the latest `DailyBrief` JSON (`data/processed/briefs/latest.json`). |
+| `gate status` | Show latest `ReleaseGateV2` status (also `gate approve --brief-id ID` / `gate reject --brief-id ID --reason TEXT`). |
+| `trend [--symbol NIFTY] [--all]` | Run `MarketTrendAgentV2` on real stored OHLCV CSVs + sector rotation. |
+| `sentiment [--verbose]` | Run `NewsSentimentAgentV2` on cached/live NSE news. |
+| `run-historical` | Mine LVTrade `trades.db` & `daily_summary` read-only. |
+| `run-strategy [--symbol SYM]` | 60/40 walk-forward comparison across EMA crossover, Donchian, and ATR trailing. |
+| `run-all [--symbol SYM] [--approve]` | Legacy Day 2–6 pipeline + Markdown/CSV daily report. |
+| `status` / `dashboard` | Agent health status and full CLI telemetry dashboard. |
 
 ---
 
-## Configuration Guide (`config/settings.yaml`)
+## API Endpoints Reference (`src/api/app.py`)
 
-Settings load with precedence: **`os.environ` > `.env` > `config/settings.yaml` > field defaults**. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for the full reference.
-
-Key `config/settings.yaml` fields:
-- `app_env`: `development` or `production` (enforces `X-API-Key` in production).
-- `log_level`: Logging verbosity (`INFO`, `DEBUG`, `WARNING`).
-- `lvhub_db_path`: Local SQLite fallback path (`data/lvhub_research.db`).
-- `min_sample_size` / `min_significance_p_value`: Gate 1 statistical thresholds (`20` / `0.05`).
-- `polling_interval_seconds`: Scheduler polling interval (`60`).
-- `openai_model`: Default model for news summarization & sentiment (`gpt-4o-mini`).
-
----
-
-## API Endpoints (`src/api/app.py`)
-
-Start the FastAPI service:
+Start server:
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn src.api.app:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-- `GET /health` & `GET /ready` — Liveness & readiness probes
-- `POST /api/v1/research/trend` — Market trend & regime signal
-- `POST /api/v1/research/risk-sizing` — VaR/CVaR & fractional Kelly sizing
-- `POST /api/v1/research/sentiment` & `POST /api/v1/research/sentiment/live` — News/social & live Tavily sentiment
-- `POST /api/v1/research/portfolio/optimize` — Constrained mean-variance weights
-- `POST /api/v1/research/mining/trades` — Historical trade diagnostics
-- `POST /api/v1/research/backtest` — Strategy backtest endpoint
-- `POST /api/v1/research/orchestrate` & `POST /api/v1/research/tasks/{task_id}/resume` — Full Research Manager cycle & checkpoint resume
-- `GET /api/v1/portal/{status,audit,audit/entries,reports,approvals}` & `POST /api/v1/portal/approvals/{release_id}` — User Portal & Gate 2 approvals
-- `GET /api/v1/lvtrade/recommendations` & `POST /api/v1/lvtrade/feedback` — Approved recommendations & execution feedback
+- **Dashboard UI**: `GET /` (auto-refreshes every 5 minutes)
+- **System**: `GET /api/health`, `GET /api/status`
+- **Trend**: `GET /api/trend/latest`, `GET /api/trend/history?days=7`
+- **Sentiment**: `GET /api/sentiment/latest`, `GET /api/sentiment/history?days=7`
+- **Brief**: `GET /api/brief/latest`, `GET /api/brief/history?days=7`, `POST /api/brief/run`
+- **Feedback**: `GET /api/feedback/recent`, `GET /api/feedback/performance`, `GET /api/feedback/accuracy`, `POST /api/feedback/ingest`
+- **Gate**: `GET /api/gate/status`, `POST /api/gate/approve`
+- **CSV Export**: `GET /api/export/csv?type=trend|sentiment|feedback&days=30`
 
 ---
 
-## Troubleshooting
+## Dashboard Preview
 
-- **`TavilyNotConfiguredError` / 503 on `/sentiment/live`**: Set `TAVILY_API_KEY` in `.env`.
-- **`OpenAINotConfiguredError`**: Set `OPENAI_API_KEY` in `.env`; the pipeline automatically falls back to lexicon sentiment when unset.
-- **PostgreSQL `socket.gaierror` or auth error**: Verify PostgreSQL 18 is running on `localhost:5432`, database `lvhub` exists, and `DATABASE_URL` in `.env` has the right password.
-- **`LVTrade database not found`**: Check `LVTRADE_DB_PATH` in `.env` points to `D:/harsh/Trade tool/data/trades.db`.
-- **Scheduler skipped run**: Agents are blocked during NSE market hours (`09:15–15:30 IST` Mon–Fri) by design; runs occur at `16:00 IST`.
+> *Dashboard Screenshot Placeholder (`GET /` — System Health, Market Trend Chart, News Sentiment, Daily Brief, Trade Feedback P&L Chart, and Release Gate Status)*
 
 ---
 
-## Roadmap
-- **v0.1.0 (Complete)**: Core config, PostgreSQL/SQLite persistence, Historical/Strategy/News agents, Release Gate, CLI & 4 PM IST scheduler, passive Execution Feedback Loop.
-- **Phase 2**: See [docs/PHASE2_PLAN.md](docs/PHASE2_PLAN.md).
+## Phase 2 Completion Notes (`v0.2.0`)
+- Real market data fetcher (`AngelOneFetcher`) with 1 req/sec rate limiting and CSV storage (`data/raw/market/`).
+- Real NSE/stock news fetcher (`TavilyNewsClient`) with URL deduplication and JSON archiving (`data/raw/news/`).
+- Real-data `MarketTrendAgentV2` (EMA20/50, RSI14, ATR14, ADX14, MACD, sector rotation).
+- Batch `gpt-4o-mini` `NewsSentimentAgentV2` with keyword fallback, impact ranking, and sector breakdown.
+- Read-only LVTrade `TradeReader` + `FeedbackIngester` (`data/feedback/feedback.db`) + `PerformanceTracker`.
+- `ResearchManagerV2` + `DailyBriefSynthesizer` + `ReleaseGateV2` + 4:30 PM IST scheduler + 5:00 PM IST health alert.
+- Full-stack HTML/Chart.js dashboard and `/api/*` + CSV export endpoints.
+
+## Phase 3 Roadmap Preview
+- Live Telegram Bot notifications for Gate 1/Gate 2 approvals.
+- Interactive Gate 2 approval workflow directly inside the web dashboard.
+- Automated Oracle Cloud deployment + multi-symbol NSE equity screener integration.
+- Controlled LVTrade parameter promotion from Gate-2-approved briefs.

@@ -26,9 +26,7 @@ from src.scheduler import seconds_until_next_run
 def test_historical_agent_drawdown_and_daily_summary(tmp_path: Path) -> None:
     lvtrade_db = tmp_path / "trades.db"
     with sqlite3.connect(lvtrade_db) as conn:
-        conn.execute(
-            "CREATE TABLE trades (id INTEGER PRIMARY KEY, mode TEXT, symbol TEXT, net_pnl REAL)"
-        )
+        conn.execute("CREATE TABLE trades (id INTEGER PRIMARY KEY, mode TEXT, symbol TEXT, net_pnl REAL)")
         conn.executemany(
             "INSERT INTO trades (mode, symbol, net_pnl) VALUES (?, ?, ?)",
             [
@@ -99,9 +97,39 @@ def test_generate_daily_report_markdown(tmp_path: Path) -> None:
         output_dir=tmp_path / "reports",
         report_date="2026-12-16",
         tavily_news=[{"title": "NIFTY rallies", "source": "et.com", "body": "Strong breadth."}],
-        historical_stats={"total_trades": 10, "win_rate": 0.6, "avg_pnl": 50.0, "total_pnl": 500.0, "max_drawdown": 120.0, "profit_factor": 1.8},
-        strategy_comparison={"best_strategy": "ema_8_21_rsi", "rankings": [{"strategy_name": "ema_8_21_rsi", "annualized_sharpe": 1.5, "total_return_pct": 0.12, "win_rate": 0.6, "max_drawdown_pct": 0.08, "total_trades": 12, "passed_validation": True}]},
-        release_gate_records=[{"human_approval_status": "pending_approval", "recommendation": {"symbol": "NIFTY50", "action": "buy", "strategy_name": "ema_8_21_rsi", "confidence": 0.8}}],
+        historical_stats={
+            "total_trades": 10,
+            "win_rate": 0.6,
+            "avg_pnl": 50.0,
+            "total_pnl": 500.0,
+            "max_drawdown": 120.0,
+            "profit_factor": 1.8,
+        },
+        strategy_comparison={
+            "best_strategy": "ema_8_21_rsi",
+            "rankings": [
+                {
+                    "strategy_name": "ema_8_21_rsi",
+                    "annualized_sharpe": 1.5,
+                    "total_return_pct": 0.12,
+                    "win_rate": 0.6,
+                    "max_drawdown_pct": 0.08,
+                    "total_trades": 12,
+                    "passed_validation": True,
+                }
+            ],
+        },
+        release_gate_records=[
+            {
+                "human_approval_status": "pending_approval",
+                "recommendation": {
+                    "symbol": "NIFTY50",
+                    "action": "buy",
+                    "strategy_name": "ema_8_21_rsi",
+                    "confidence": 0.8,
+                },
+            }
+        ],
     )
     assert report_path.name == "2026-12-16.md"
     content = report_path.read_text(encoding="utf-8")

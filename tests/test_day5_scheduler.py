@@ -81,7 +81,9 @@ def test_cli_dashboard_output(tmp_path: Path, capsys) -> None:
         encoding="utf-8",
     )
     (processed / "scheduler_state.json").write_text(
-        json.dumps({"last_run_at": "2026-12-16T16:00:00+05:30", "status": "success", "duration_seconds": 4.2}),
+        json.dumps(
+            {"last_run_at": "2026-12-16T16:00:00+05:30", "status": "success", "duration_seconds": 4.2}
+        ),
         encoding="utf-8",
     )
 

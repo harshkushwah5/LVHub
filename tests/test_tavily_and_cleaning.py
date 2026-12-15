@@ -21,9 +21,30 @@ from src.preprocessing.cleaning import clean_ohlcv_dataframe, clean_text
 def test_clean_ohlcv_dataframe_dedup_bounds_and_outlier_clip() -> None:
     df = pd.DataFrame(
         [
-            {"timestamp": "2026-01-01T01:00:00Z", "open": 100.0, "high": 102.0, "low": 99.0, "close": 101.0, "volume": 10.0},
-            {"timestamp": "2026-01-01T00:00:00Z", "open": 100.0, "high": 98.0, "low": 105.0, "close": 100.0, "volume": -5.0},
-            {"timestamp": "2026-01-01T02:00:00Z", "open": 101.0, "high": 400.0, "low": 100.0, "close": 350.0, "volume": 20.0},
+            {
+                "timestamp": "2026-01-01T01:00:00Z",
+                "open": 100.0,
+                "high": 102.0,
+                "low": 99.0,
+                "close": 101.0,
+                "volume": 10.0,
+            },
+            {
+                "timestamp": "2026-01-01T00:00:00Z",
+                "open": 100.0,
+                "high": 98.0,
+                "low": 105.0,
+                "close": 100.0,
+                "volume": -5.0,
+            },
+            {
+                "timestamp": "2026-01-01T02:00:00Z",
+                "open": 101.0,
+                "high": 400.0,
+                "low": 100.0,
+                "close": 350.0,
+                "volume": 20.0,
+            },
         ]
     )
     cleaned = clean_ohlcv_dataframe(df, max_bar_return=0.25)

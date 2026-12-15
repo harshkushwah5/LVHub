@@ -55,7 +55,20 @@ def _seed_trades_db(db_path: Path) -> None:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
-                ("ema_cross", "RELIANCE", "BUY", 10, 2505.0, 2560.0, 550.0, 25.0, 525.0, "closed", t1_in, t1_out),
+                (
+                    "ema_cross",
+                    "RELIANCE",
+                    "BUY",
+                    10,
+                    2505.0,
+                    2560.0,
+                    550.0,
+                    25.0,
+                    525.0,
+                    "closed",
+                    t1_in,
+                    t1_out,
+                ),
                 ("atr_trail", "TCS", "BUY", 5, 4010.0, 3980.0, -150.0, 20.0, -170.0, "closed", t2_in, t2_out),
             ],
         )
@@ -108,19 +121,69 @@ def test_recommendation_accuracy_and_feedback_api_endpoints(tmp_path: Path) -> N
 
     raw_dir = tmp_path / "raw"
     proc_dir = tmp_path / "processed"
-    save_market_data("NIFTY", "2026-12-14", [{"timestamp": "2026-12-14T15:30:00", "open": 100, "high": 101, "low": 99, "close": 100.0, "volume": 10}], base_dir=raw_dir / "market")
-    save_market_data("NIFTY", "2026-12-15", [{"timestamp": "2026-12-15T15:30:00", "open": 100, "high": 104, "low": 100, "close": 103.0, "volume": 10}], base_dir=raw_dir / "market")
-    save_market_data("NIFTY", "2026-12-16", [{"timestamp": "2026-12-16T15:30:00", "open": 103, "high": 103, "low": 98, "close": 99.0, "volume": 10}], base_dir=raw_dir / "market")
+    save_market_data(
+        "NIFTY",
+        "2026-12-14",
+        [
+            {
+                "timestamp": "2026-12-14T15:30:00",
+                "open": 100,
+                "high": 101,
+                "low": 99,
+                "close": 100.0,
+                "volume": 10,
+            }
+        ],
+        base_dir=raw_dir / "market",
+    )
+    save_market_data(
+        "NIFTY",
+        "2026-12-15",
+        [
+            {
+                "timestamp": "2026-12-15T15:30:00",
+                "open": 100,
+                "high": 104,
+                "low": 100,
+                "close": 103.0,
+                "volume": 10,
+            }
+        ],
+        base_dir=raw_dir / "market",
+    )
+    save_market_data(
+        "NIFTY",
+        "2026-12-16",
+        [
+            {
+                "timestamp": "2026-12-16T15:30:00",
+                "open": 103,
+                "high": 103,
+                "low": 98,
+                "close": 99.0,
+                "volume": 10,
+            }
+        ],
+        base_dir=raw_dir / "market",
+    )
 
     trends_dir = proc_dir / "trends"
     trends_dir.mkdir(parents=True, exist_ok=True)
-    (trends_dir / "2026-12-14.json").write_text(json.dumps({"reports": {"NIFTY": {"trend": "BULLISH"}}}), encoding="utf-8")
-    (trends_dir / "2026-12-15.json").write_text(json.dumps({"reports": {"NIFTY": {"trend": "BEARISH"}}}), encoding="utf-8")
+    (trends_dir / "2026-12-14.json").write_text(
+        json.dumps({"reports": {"NIFTY": {"trend": "BULLISH"}}}), encoding="utf-8"
+    )
+    (trends_dir / "2026-12-15.json").write_text(
+        json.dumps({"reports": {"NIFTY": {"trend": "BEARISH"}}}), encoding="utf-8"
+    )
 
     sent_dir = proc_dir / "sentiment"
     sent_dir.mkdir(parents=True, exist_ok=True)
-    (sent_dir / "2026-12-14.json").write_text(json.dumps({"report": {"overall_score": 0.7}}), encoding="utf-8")
-    (sent_dir / "2026-12-15.json").write_text(json.dumps({"report": {"overall_score": -0.6}}), encoding="utf-8")
+    (sent_dir / "2026-12-14.json").write_text(
+        json.dumps({"report": {"overall_score": 0.7}}), encoding="utf-8"
+    )
+    (sent_dir / "2026-12-15.json").write_text(
+        json.dumps({"report": {"overall_score": -0.6}}), encoding="utf-8"
+    )
 
     acc = PerformanceTracker.get_recommendation_accuracy(
         trends_dir=trends_dir,

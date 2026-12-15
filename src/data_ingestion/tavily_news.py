@@ -90,9 +90,7 @@ class TavilyNewsClient:
         if not self.api_key:
             raise TavilyNotConfiguredError("TAVILY_API_KEY is not configured")
         if self.calls_made >= self.max_calls_per_run:
-            raise TavilyRateLimitError(
-                f"Tavily rate limit reached ({self.max_calls_per_run} calls per run)"
-            )
+            raise TavilyRateLimitError(f"Tavily rate limit reached ({self.max_calls_per_run} calls per run)")
 
         resolved_query = self._build_query(symbol, query)
         cache_key = (symbol.upper(), resolved_query, topic, days, max_results)
@@ -196,7 +194,7 @@ class TavilyNewsClient:
             ("NIFTY50", "NSE India market today"),
             ("NIFTY50", "NIFTY 50 news"),
         ]
-        for sym in (watchlist or []):
+        for sym in watchlist or []:
             queries.append((sym.upper(), f"{sym.upper()} NSE India stock sector news"))
 
         all_items: list[NewsItem] = []
@@ -237,9 +235,7 @@ class TavilyNewsClient:
         if not self.api_key:
             raise TavilyNotConfiguredError("TAVILY_API_KEY is not configured")
         if self.calls_made >= self.max_calls_per_run:
-            raise TavilyRateLimitError(
-                f"Tavily rate limit reached ({self.max_calls_per_run} calls per run)"
-            )
+            raise TavilyRateLimitError(f"Tavily rate limit reached ({self.max_calls_per_run} calls per run)")
 
         payload = {
             "api_key": self.api_key,
@@ -306,11 +302,7 @@ class TavilyNewsClient:
         target_date: str | None = None,
     ) -> list[dict[str, Any]]:
         """Fetch NSE-specific market news, deduplicate by URL, and save to data/raw/news/{date}/."""
-        queries = (
-            [query]
-            if isinstance(query, str)
-            else (list(query) if query else list(DEFAULT_NSE_QUERIES))
-        )
+        queries = [query] if isinstance(query, str) else (list(query) if query else list(DEFAULT_NSE_QUERIES))
         date_str = target_date or datetime.now(UTC).date().isoformat()
         collected: list[dict[str, Any]] = []
 

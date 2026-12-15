@@ -73,13 +73,9 @@ class ReleaseGate:
         reasons: list[str] = []
 
         if sample_size is not None and sample_size < self.min_sample_size:
-            reasons.append(
-                f"Sample size {sample_size} is below minimum required {self.min_sample_size}."
-            )
+            reasons.append(f"Sample size {sample_size} is below minimum required {self.min_sample_size}.")
         if sharpe is not None and sharpe <= self.min_sharpe:
-            reasons.append(
-                f"Sharpe ratio {sharpe:.2f} did not exceed minimum {self.min_sharpe:.2f}."
-            )
+            reasons.append(f"Sharpe ratio {sharpe:.2f} did not exceed minimum {self.min_sharpe:.2f}.")
         if profit_factor is not None and profit_factor <= self.min_profit_factor:
             reasons.append(
                 f"Profit factor {profit_factor:.2f} did not exceed minimum {self.min_profit_factor:.2f}."
@@ -270,6 +266,9 @@ class ReleaseGate:
     def list_approved_for_lvtrade(self) -> list[ReleaseGateRecord]:
         """Return ONLY recommendations that passed both Data Quality and Human Approval."""
         return [
-            r for r in reversed(self._records.values())
-            if r.executable_by_lvtrade and r.data_quality_passed and r.human_approval_status == ApprovalStatus.APPROVED
+            r
+            for r in reversed(self._records.values())
+            if r.executable_by_lvtrade
+            and r.data_quality_passed
+            and r.human_approval_status == ApprovalStatus.APPROVED
         ]

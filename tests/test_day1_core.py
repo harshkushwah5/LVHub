@@ -99,9 +99,7 @@ def test_base_agent_health_and_status() -> None:
 def test_historical_data_agent_reads_lvtrade_db_readonly_and_stores_stats(tmp_path: Path) -> None:
     lvtrade_db = tmp_path / "lvtrade_trades.db"
     with sqlite3.connect(lvtrade_db) as conn:
-        conn.execute(
-            "CREATE TABLE trades (id INTEGER PRIMARY KEY, symbol TEXT, strategy_id TEXT, pnl REAL)"
-        )
+        conn.execute("CREATE TABLE trades (id INTEGER PRIMARY KEY, symbol TEXT, strategy_id TEXT, pnl REAL)")
         conn.executemany(
             "INSERT INTO trades (symbol, strategy_id, pnl) VALUES (?, ?, ?)",
             [
@@ -172,7 +170,9 @@ def test_openai_summarizer_unconfigured_and_mocked() -> None:
     class _MockCompletions:
         async def create(self, **kwargs):
             return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content="- BTC rally driven by ETF inflows."))]
+                choices=[
+                    SimpleNamespace(message=SimpleNamespace(content="- BTC rally driven by ETF inflows."))
+                ]
             )
 
     mock_client = SimpleNamespace(chat=SimpleNamespace(completions=_MockCompletions()))
@@ -288,4 +288,3 @@ def test_shared_core_postgres_mode_mocked(monkeypatch: pytest.MonkeyPatch) -> No
     asyncio.run(_run())
     assert "CREATE" in executed_queries
     assert "INSERT_RETURNING" in executed_queries
-

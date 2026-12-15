@@ -66,7 +66,11 @@ def analyze_trend(
     else:
         action = ActionRecommendation.HOLD
 
-    confidence = float(np.clip(abs(momentum_score) * 0.85 + (0.15 if regime != MarketRegime.HIGH_VOLATILITY else 0.0), 0.05, 0.99))
+    confidence = float(
+        np.clip(
+            abs(momentum_score) * 0.85 + (0.15 if regime != MarketRegime.HIGH_VOLATILITY else 0.0), 0.05, 0.99
+        )
+    )
 
     return TrendSignal(
         symbol=request.symbol,

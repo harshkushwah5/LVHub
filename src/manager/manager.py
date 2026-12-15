@@ -149,6 +149,18 @@ class ResearchManagerV2:
         t0 = time.perf_counter()
         try:
             trend_report = self.trend_agent.run_for_symbol(symbol=symbol, target_date=date_str)
+            self.trend_agent.processed_trends_dir.mkdir(parents=True, exist_ok=True)
+            trend_out = self.trend_agent.processed_trends_dir / f"{date_str}.json"
+            trend_out.write_text(
+                json.dumps(
+                    {
+                        "date": date_str,
+                        "reports": {symbol.upper(): trend_report.to_dict()},
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
         except Exception as exc:
             logger.error("MarketTrendAgentV2 failed: %s", exc)
             critical_failures.append(f"trend_agent: {exc}")
@@ -196,10 +208,14 @@ class ResearchManagerV2:
         if trend_report.confidence == 0:
             overall_conf = 0
         else:
-            sent_bonus = 10 if (
-                (trend_report.trend == "BULLISH" and sentiment_report.overall_sentiment == "POSITIVE")
-                or (trend_report.trend == "BEARISH" and sentiment_report.overall_sentiment == "NEGATIVE")
-            ) else 0
+            sent_bonus = (
+                10
+                if (
+                    (trend_report.trend == "BULLISH" and sentiment_report.overall_sentiment == "POSITIVE")
+                    or (trend_report.trend == "BEARISH" and sentiment_report.overall_sentiment == "NEGATIVE")
+                )
+                else 0
+            )
             overall_conf = min(100, max(0, trend_report.confidence + sent_bonus))
 
         brief = DailyBrief(

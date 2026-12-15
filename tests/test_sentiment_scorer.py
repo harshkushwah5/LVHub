@@ -47,7 +47,11 @@ def test_batch_openai_scoring_and_cost_tracking() -> None:
     scorer = SentimentScorer(summarizer=summarizer, cost_tracker=tracker, batch_size=10)
 
     articles = [
-        {"title": f"NSE NIFTY headline {i}", "summary": "TCS and NIFTY move on FII flows.", "source": "et.com"}
+        {
+            "title": f"NSE NIFTY headline {i}",
+            "summary": "TCS and NIFTY move on FII flows.",
+            "source": "et.com",
+        }
         for i in range(10)
     ]
     scored = asyncio.run(scorer.score_articles(articles))
@@ -69,7 +73,10 @@ def test_keyword_fallback_when_openai_fails() -> None:
     )
     scorer = SentimentScorer(summarizer=summarizer)
     articles = [
-        {"title": "NIFTY rally continues on strong FII inflows", "summary": "NSE bulls push index to record high."},
+        {
+            "title": "NIFTY rally continues on strong FII inflows",
+            "summary": "NSE bulls push index to record high.",
+        },
         {"title": "Banking selloff triggers drop", "summary": "Weak cues drag BANKNIFTY lower."},
     ]
     scored = asyncio.run(scorer.score_articles(articles))
@@ -82,10 +89,20 @@ def test_keyword_fallback_when_openai_fails() -> None:
 
 def test_filter_rank_dedup_and_watchlist() -> None:
     articles = [
-        {"title": "NIFTY surges 1% on IT rally", "score": 0.8, "relevance": 90, "key_entities": ["NIFTY", "TCS"]},
+        {
+            "title": "NIFTY surges 1% on IT rally",
+            "score": 0.8,
+            "relevance": 90,
+            "key_entities": ["NIFTY", "TCS"],
+        },
         {"title": "NIFTY surges 1% on IT rally!", "score": 0.7, "relevance": 80, "key_entities": ["NIFTY"]},
         {"title": "Unrelated global recipe blog", "score": 0.9, "relevance": 10, "key_entities": []},
-        {"title": "RELIANCE drops on margin pressure", "score": -0.6, "relevance": 75, "key_entities": ["RELIANCE"]},
+        {
+            "title": "RELIANCE drops on margin pressure",
+            "score": -0.6,
+            "relevance": 75,
+            "key_entities": ["RELIANCE"],
+        },
     ]
     deduped = deduplicate_news(articles)
     assert len(deduped) == 3

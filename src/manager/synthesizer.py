@@ -68,8 +68,12 @@ class DailyBriefSynthesizer:
             syn, recs = template_synthesize(trend, sentiment, feedback)
             return syn, recs, "template_fallback"
 
-        trend_brief = f"{trend.symbol} {trend.trend} (conf={trend.confidence}, RSI={trend.rsi14}, ADX={trend.adx14})"
-        sent_brief = f"{sentiment.overall_sentiment} (score={sentiment.overall_score:+.2f}, {sentiment.vs_yesterday})"
+        trend_brief = (
+            f"{trend.symbol} {trend.trend} (conf={trend.confidence}, RSI={trend.rsi14}, ADX={trend.adx14})"
+        )
+        sent_brief = (
+            f"{sentiment.overall_sentiment} (score={sentiment.overall_score:+.2f}, {sentiment.vs_yesterday})"
+        )
         fb_brief = (
             f"trades={feedback.get('total_trades', 0)}, "
             f"net_pnl={feedback.get('net_pnl', 0.0)}, "

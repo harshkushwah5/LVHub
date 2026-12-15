@@ -52,7 +52,9 @@ def test_tavily_nse_and_stock_news_with_url_dedup(tmp_path: Path) -> None:
     assert len(load_news_data("2026-12-15", base_dir=tmp_path / "news")) == 1
 
     stock_articles = asyncio.run(
-        client.fetch_stock_news("RELIANCE", max_results=5, save_dir=tmp_path / "news", target_date="2026-12-15")
+        client.fetch_stock_news(
+            "RELIANCE", max_results=5, save_dir=tmp_path / "news", target_date="2026-12-15"
+        )
     )
     assert len(stock_articles) == 1
 

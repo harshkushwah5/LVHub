@@ -92,8 +92,7 @@ class HealthMonitor:
                 )
             else:
                 latest_ts = max(
-                    b.timestamp if b.timestamp.tzinfo else b.timestamp.replace(tzinfo=UTC)
-                    for b in bars
+                    b.timestamp if b.timestamp.tzinfo else b.timestamp.replace(tzinfo=UTC) for b in bars
                 )
                 age = max(0.0, (now - latest_ts).total_seconds())
                 report = DataFreshnessReport(

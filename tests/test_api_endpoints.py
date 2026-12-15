@@ -38,7 +38,13 @@ def _seed_day13_data(tmp_path: Path) -> Settings:
     save_market_data("NIFTY", "2026-12-15", candles, base_dir=raw_dir / "market")
     save_news_data(
         "2026-12-15",
-        [{"title": "NIFTY rally continues on FII inflows", "summary": "NSE indices gain.", "source": "et.com"}],
+        [
+            {
+                "title": "NIFTY rally continues on FII inflows",
+                "summary": "NSE indices gain.",
+                "source": "et.com",
+            }
+        ],
         base_dir=raw_dir / "news",
     )
 

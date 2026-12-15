@@ -145,7 +145,9 @@ def test_research_manager_direct_agents_release_gate_and_checkpoint_resume() -> 
                 bars=bars,
                 trades=trades,
                 news_items=news,
-                social_posts=[{"platform": "x", "text": "Strong breakout!", "verified": True, "followers": 10000}],
+                social_posts=[
+                    {"platform": "x", "text": "Strong breakout!", "verified": True, "followers": 10000}
+                ],
             )
         )
     )

@@ -34,12 +34,8 @@ class ReleaseGateV2:
     def _persist_record(self, brief_id: str, record: dict[str, Any]) -> None:
         self._records[brief_id] = record
         self.gate_state_dir.mkdir(parents=True, exist_ok=True)
-        (self.gate_state_dir / f"{brief_id}.json").write_text(
-            json.dumps(record, indent=2), encoding="utf-8"
-        )
-        (self.gate_state_dir / "latest.json").write_text(
-            json.dumps(record, indent=2), encoding="utf-8"
-        )
+        (self.gate_state_dir / f"{brief_id}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+        (self.gate_state_dir / "latest.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
 
     def _load_record(self, brief_id: str) -> dict[str, Any]:
         if brief_id in self._records:
