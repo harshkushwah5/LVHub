@@ -16,6 +16,8 @@ from zoneinfo import ZoneInfo
 from src.cli import run_all_cmd
 from src.core.config import Settings, get_settings
 from src.core.logging import configure_logging, get_logger
+from src.data_ingestion.daily_pipeline import is_nse_market_closed, run_daily_pipeline
+from src.manager.manager import ResearchManagerV2
 
 IST = ZoneInfo("Asia/Kolkata")
 logger = get_logger("lvhub.scheduler")
@@ -172,12 +174,76 @@ async def run_daily_job(
     return state_payload
 
 
+async def run_scheduled_research_v2(
+    cfg: Settings | None = None,
+    now: datetime | None = None,
+    state_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Run ResearchManagerV2 daily research at 4:30 PM IST (skipping weekends & market hours)."""
+    resolved = cfg or get_settings()
+    current = now.astimezone(IST) if now is not None else datetime.now(IST)
+    if is_nse_market_closed(current) or is_market_hours(current):
+        msg = f"Skipped 16:30 IST research: market closed or active ({current.isoformat()})."
+        logger.info(msg)
+        return {"status": "skipped", "message": msg}
+
+    manager = ResearchManagerV2(settings=resolved)
+    res = await manager.run_daily_research(target_date=current.date().isoformat())
+    resolved_state = (
+        Path(state_path)
+        if state_path
+        else resolved.processed_data_dir / "scheduler_state.json"
+    )
+    save_scheduler_state(
+        {
+            "last_run_at": current.isoformat(),
+            "status": "success" if res["gate_result"]["gate1_passed"] else "blocked_gate1",
+            "brief_path": res["brief_path"],
+            "timings_ms": res["timings_ms"],
+        },
+        state_path=resolved_state,
+    )
+    return res
+
+
+def check_research_health(
+    cfg: Settings | None = None,
+    now: datetime | None = None,
+    state_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Alert if daily research has not run by 5:00 PM IST on a trading weekday."""
+    resolved = cfg or get_settings()
+    current = now.astimezone(IST) if now is not None else datetime.now(IST)
+    if current.weekday() >= 5 or is_nse_market_closed(current):
+        return {"healthy": True, "reason": "weekend_or_holiday"}
+
+    today_str = current.date().isoformat()
+    resolved_state = (
+        Path(state_path)
+        if state_path
+        else resolved.processed_data_dir / "scheduler_state.json"
+    )
+    ran_today = False
+    if resolved_state.is_file():
+        try:
+            data = json.loads(resolved_state.read_text(encoding="utf-8"))
+            ran_today = str(data.get("last_run_at", "")).startswith(today_str)
+        except Exception:
+            ran_today = False
+
+    if not ran_today and current.hour >= 17:
+        msg = f"ALERT: Daily LVHub research did not run by 5:00 PM IST on {today_str}!"
+        logger.error(msg)
+        return {"healthy": False, "alert": msg}
+    return {"healthy": True, "ran_today": ran_today}
+
+
 def create_apscheduler_if_available(
     cfg: Settings | None = None,
     hour: int = 16,
-    minute: int = 0,
+    minute: int = 30,
 ) -> Any | None:
-    """Build an APScheduler AsyncIOScheduler configured for 16:00 IST weekdays if installed."""
+    """Build an APScheduler AsyncIOScheduler for 16:00 data pipeline, 16:30 research, and 17:00 check."""
     try:
         from apscheduler.schedulers.asyncio import AsyncIOScheduler  # type: ignore[import-untyped]
         from apscheduler.triggers.cron import CronTrigger  # type: ignore[import-untyped]
@@ -186,10 +252,24 @@ def create_apscheduler_if_available(
 
     scheduler = AsyncIOScheduler(timezone=IST)
     scheduler.add_job(
-        run_daily_job,
+        run_daily_pipeline,
+        trigger=CronTrigger(day_of_week="mon-fri", hour=16, minute=0, timezone=IST),
+        kwargs={"settings": cfg},
+        id="lvhub_daily_data_pipeline",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        run_scheduled_research_v2,
         trigger=CronTrigger(day_of_week="mon-fri", hour=hour, minute=minute, timezone=IST),
         kwargs={"cfg": cfg},
         id="lvhub_daily_research",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        check_research_health,
+        trigger=CronTrigger(day_of_week="mon-fri", hour=17, minute=0, timezone=IST),
+        kwargs={"cfg": cfg},
+        id="lvhub_research_health_check",
         replace_existing=True,
     )
     return scheduler

@@ -29,10 +29,10 @@ from src.core.reporting import (
 from src.data_ingestion.market_loader import generate_synthetic_ohlcv
 from src.feedback.ingester import FeedbackIngester
 from src.feedback.tracker import PerformanceTracker
-from src.gate.release_gate import ReleaseGate
+from src.gate.release_gate import ReleaseGate, ReleaseGateV2
 from src.integrations.openai_client import OpenAISummarizer
 from src.integrations.tavily_client import TavilyNewsClient, TavilyNotConfiguredError
-from src.manager.manager import ResearchManager
+from src.manager.manager import ResearchManager, ResearchManagerV2
 from src.messaging.event_bus import InMemoryEventBus
 from src.monitoring.audit_analyzer import LogAuditAnalyzer
 from src.monitoring.health_monitor import HealthMonitor
@@ -413,6 +413,41 @@ async def sentiment_cmd(
     return result
 
 
+async def run_v2_cmd(cfg: Settings, symbol: str = "NIFTY") -> dict[str, Any]:
+    """Run full ResearchManagerV2 daily research pipeline now."""
+    manager = ResearchManagerV2(settings=cfg)
+    res = await manager.run_daily_research(symbol=symbol)
+    return {
+        "brief": res["brief"].to_dict(),
+        "gate_result": res["gate_result"],
+        "timings_ms": res["timings_ms"],
+        "brief_path": res["brief_path"],
+    }
+
+
+def brief_cmd(cfg: Settings) -> dict[str, Any]:
+    """Return the latest DailyBrief JSON from data/processed/briefs/latest.json."""
+    latest_path = cfg.processed_data_dir / "briefs" / "latest.json"
+    if not latest_path.is_file():
+        return {"status": "no_brief_found", "path": str(latest_path)}
+    return json.loads(latest_path.read_text(encoding="utf-8"))
+
+
+def gate_cmd(cfg: Settings, action: str = "status", brief_id: str | None = None, reason: str = "") -> dict[str, Any]:
+    """Inspect or act on ReleaseGateV2 status."""
+    gate = ReleaseGateV2(
+        raw_market_dir=cfg.data_dir / "raw" / "market",
+        gate_state_dir=cfg.processed_data_dir / "gate",
+    )
+    if action == "status":
+        return gate.latest_status() or {"status": "no_gate_records"}
+    if action == "approve" and brief_id:
+        return gate.approve(brief_id)
+    if action == "reject" and brief_id:
+        return gate.reject(brief_id, reason=reason or "rejected via CLI")
+    return {"error": f"Invalid gate action: {action}"}
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser for python -m src.cli."""
     parser = argparse.ArgumentParser(prog="lvhub", description="LVHub Research CLI Runner")
@@ -441,6 +476,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_sent = sub.add_parser("sentiment", help="Run News & Sentiment Agent v2")
     p_sent.add_argument("--verbose", action="store_true", help="Include all scored articles in output")
+
+    p_run = sub.add_parser("run", help="Run full ResearchManagerV2 daily research pipeline now")
+    p_run.add_argument("--symbol", default="NIFTY", help="Primary symbol (default: NIFTY)")
+
+    sub.add_parser("brief", help="Show latest DailyBrief")
+
+    p_gate = sub.add_parser("gate", help="Release Gate v2 commands")
+    p_gate.add_argument("gate_action", choices=["status", "approve", "reject"], help="Gate action")
+    p_gate.add_argument("--brief-id", default=None, help="Brief ID for approve/reject")
+    p_gate.add_argument("--reason", default="", help="Rejection reason")
     return parser
 
 
@@ -467,6 +512,12 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
         output = trend_cmd(cfg, symbol=args.symbol, run_all=args.run_all)
     elif args.command == "sentiment":
         output = asyncio.run(sentiment_cmd(cfg, verbose=args.verbose))
+    elif args.command == "run":
+        output = asyncio.run(run_v2_cmd(cfg, symbol=args.symbol))
+    elif args.command == "brief":
+        output = brief_cmd(cfg)
+    elif args.command == "gate":
+        output = gate_cmd(cfg, action=args.gate_action, brief_id=args.brief_id, reason=args.reason)
     else:
         parser.print_help()
         return 1
