@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/base32"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -42,10 +44,15 @@ type Config struct {
 	OpenAIBaseURL    string           `mapstructure:"openai_base_url"`
 	TelegramBotToken string           `mapstructure:"telegram_bot_token"`
 	TelegramChatID   string           `mapstructure:"telegram_chat_id"`
-	LVTradeBaseURL   string           `mapstructure:"lvtrade_base_url"`
-	ServerPort       int              `mapstructure:"server_port"`
-	Strategies       []StrategyConfig `mapstructure:"strategies"`
-	Risk             RiskConfig       `mapstructure:"risk"`
+	LVTradeBaseURL         string           `mapstructure:"lvtrade_base_url"`
+	AppEnv                 string           `mapstructure:"app_env"`
+	APIKey                 string           `mapstructure:"lvhub_api_key"`
+	AdminKey               string           `mapstructure:"lvhub_admin_key"`
+	TelegramAllowedChatIDs []int64          `mapstructure:"-"`
+	TelegramAdminChatIDs   []int64          `mapstructure:"-"`
+	ServerPort             int              `mapstructure:"server_port"`
+	Strategies             []StrategyConfig `mapstructure:"strategies"`
+	Risk                   RiskConfig       `mapstructure:"risk"`
 }
 
 // Load reads .env (via Viper) and config.yaml, applying environment overrides.
@@ -56,6 +63,7 @@ func Load(configPaths ...string) (*Config, error) {
 	v.SetDefault("openai_model", "gpt-4o-mini")
 	v.SetDefault("openai_base_url", "https://api.openai.com/v1")
 	v.SetDefault("lvtrade_base_url", "http://localhost:8000")
+	v.SetDefault("app_env", "development")
 	v.SetDefault("server.port", 8080)
 	v.SetDefault("risk.max_capital", 15000.0)
 	v.SetDefault("risk.max_per_position", 6500.0)
@@ -94,6 +102,8 @@ func Load(configPaths ...string) (*Config, error) {
 		"ANGEL_TOTP_SECRET", "ANGEL_BASE_URL", "TAVILY_API_KEY", "TAVILY_BASE_URL",
 		"OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL",
 		"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "LVTRADE_BASE_URL",
+		"APP_ENV", "LVHUB_API_KEY", "LVHUB_ADMIN_KEY",
+		"TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ADMIN_CHAT_IDS",
 	} {
 		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
 			v.Set(strings.ToLower(key), val)
@@ -104,6 +114,11 @@ func Load(configPaths ...string) (*Config, error) {
 	if err := v.Unmarshal(cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
+	cfg.TelegramAllowedChatIDs = parseChatIDList(v.GetString("telegram_allowed_chat_ids"))
+	if len(cfg.TelegramAllowedChatIDs) == 0 && cfg.TelegramChatID != "" {
+		cfg.TelegramAllowedChatIDs = parseChatIDList(cfg.TelegramChatID)
+	}
+	cfg.TelegramAdminChatIDs = parseChatIDList(v.GetString("telegram_admin_chat_ids"))
 	if cfg.ServerPort == 0 {
 		cfg.ServerPort = v.GetInt("server.port")
 	}
@@ -115,4 +130,63 @@ func Load(configPaths ...string) (*Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func parseChatIDList(raw string) []int64 {
+	var out []int64
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if id, err := strconv.ParseInt(part, 10, 64); err == nil {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ValidateSecrets verifies required secrets are non-empty, non-placeholder, and properly formatted.
+func (c *Config) ValidateSecrets() error {
+	if c == nil {
+		return fmt.Errorf("config is nil")
+	}
+	placeholders := map[string]bool{
+		"your_key_here": true,
+		"changeme":      true,
+		"test":          true,
+		"placeholder":   true,
+	}
+	required := map[string]string{
+		"DATABASE_URL":       c.DatabaseURL,
+		"ANGEL_API_KEY":      c.AngelAPIKey,
+		"ANGEL_CLIENT_CODE":  c.AngelClientCode,
+		"ANGEL_MPIN":         c.AngelMPIN,
+		"ANGEL_TOTP_SECRET":  c.AngelTOTPSecret,
+		"TAVILY_API_KEY":     c.TavilyAPIKey,
+		"OPENAI_API_KEY":     c.OpenAIAPIKey,
+		"TELEGRAM_BOT_TOKEN": c.TelegramBotToken,
+		"LVHUB_API_KEY":      c.APIKey,
+		"LVHUB_ADMIN_KEY":    c.AdminKey,
+	}
+	for name, val := range required {
+		trimmed := strings.TrimSpace(val)
+		if trimmed == "" {
+			return fmt.Errorf("%s is required and cannot be empty", name)
+		}
+		if placeholders[strings.ToLower(trimmed)] {
+			return fmt.Errorf("%s contains a known placeholder value", name)
+		}
+	}
+	totp := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(c.AngelTOTPSecret), " ", ""))
+	if _, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.TrimRight(totp, "=")); err != nil {
+		return fmt.Errorf("ANGEL_TOTP_SECRET is not valid Base32: %w", err)
+	}
+	if len(strings.TrimSpace(c.APIKey)) < 32 {
+		return fmt.Errorf("LVHUB_API_KEY must be at least 32 characters")
+	}
+	if len(strings.TrimSpace(c.AdminKey)) < 32 {
+		return fmt.Errorf("LVHUB_ADMIN_KEY must be at least 32 characters")
+	}
+	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/rs/zerolog"
 
+	"github.com/harshkushwah5/LVHub/internal/audit"
 	"github.com/harshkushwah5/LVHub/internal/backtest"
 	"github.com/harshkushwah5/LVHub/internal/correlation"
 	"github.com/harshkushwah5/LVHub/internal/eventbus"
@@ -27,8 +28,12 @@ type Handlers struct {
 	wl        *watchlist.WatchlistManager
 	btEngine  *backtest.BacktestEngine
 	bus       *eventbus.EventBus
-	riskMgr   *risk.RiskManagerV2
-	vix       *correlation.VIXAnalyzer
+	riskMgr    *risk.RiskManagerV2
+	vix        *correlation.VIXAnalyzer
+	audit      *audit.Logger
+	apiKey     string
+	adminKey   string
+	sseLimiter *SSERateLimiter
 }
 
 // NewHandlers constructs Handlers.
@@ -40,13 +45,21 @@ func NewHandlers(store *storage.Store) *Handlers {
 		wm = watchlist.NewWatchlistManager(store, zerolog.Nop())
 	}
 	return &Handlers{
-		store:     store,
-		startedAt: time.Now().UTC(),
-		tracker:   tr,
-		wl:        wm,
-		btEngine:  backtest.NewBacktestEngine(nil, zerolog.Nop()),
-		vix:       correlation.NewVIXAnalyzer(nil),
+		store:      store,
+		startedAt:  time.Now().UTC(),
+		tracker:    tr,
+		wl:         wm,
+		btEngine:   backtest.NewBacktestEngine(nil, zerolog.Nop()),
+		vix:        correlation.NewVIXAnalyzer(nil),
+		sseLimiter: NewSSERateLimiter(),
 	}
+}
+
+// AttachSecurity configures API/Admin keys and append-only audit logging.
+func (h *Handlers) AttachSecurity(apiKey, adminKey string, al *audit.Logger) {
+	h.apiKey = apiKey
+	h.adminKey = adminKey
+	h.audit = al
 }
 
 // AttachWeek3 wires EventBus, RiskManagerV2, and VIXAnalyzer into Handlers.
@@ -535,4 +548,26 @@ func parseDateRange(c *fiber.Ctx) (time.Time, time.Time) {
 		}
 	}
 	return from, to
+}
+
+// GetAudit handles GET /api/audit?action=...&since=... (admin-only).
+func (h *Handlers) GetAudit(c *fiber.Ctx) error {
+	if h.audit == nil {
+		return c.JSON(fiber.Map{"count": 0, "entries": []any{}})
+	}
+	action := strings.TrimSpace(c.Query("action", ""))
+	var since time.Time
+	if s := strings.TrimSpace(c.Query("since", "")); s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			since = t
+		} else if t, err := time.Parse("2006-01-02", s); err == nil {
+			since = t
+		}
+	}
+	limit, _ := strconv.Atoi(c.Query("limit", "100"))
+	entries, err := h.audit.Query(c.Context(), action, since, limit)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"count": len(entries), "entries": entries})
 }

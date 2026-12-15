@@ -2,14 +2,19 @@ package bot
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
+	"github.com/harshkushwah5/LVHub/internal/audit"
 	"github.com/harshkushwah5/LVHub/internal/clients"
 	"github.com/harshkushwah5/LVHub/internal/greeks"
 	"github.com/harshkushwah5/LVHub/internal/learning"
@@ -17,14 +22,25 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/watchlist"
 )
 
+type killswitchChallenge struct {
+	code      string
+	reason    string
+	expiresAt time.Time
+}
+
 // Bot handles Telegram long-polling commands (/status, /signals, /pnl, /options, /learn, /sectors, /breadth, /backtest, /watch).
 type Bot struct {
-	client     *clients.TelegramClient
-	store      *storage.Store
-	chatID     string
-	tracker    *learning.PatternTracker
-	wl         *watchlist.WatchlistManager
-	backtestFn func(ctx context.Context, strategy string) string
+	client         *clients.TelegramClient
+	store          *storage.Store
+	chatID         string
+	tracker        *learning.PatternTracker
+	wl             *watchlist.WatchlistManager
+	backtestFn     func(ctx context.Context, strategy string) string
+	allowedChatIDs map[int64]bool
+	adminChatIDs   map[int64]bool
+	audit          *audit.Logger
+	mu             sync.Mutex
+	challenges     map[int64]killswitchChallenge
 }
 
 // NewBot creates a Telegram Bot.
@@ -35,7 +51,35 @@ func NewBot(client *clients.TelegramClient, store *storage.Store, chatID string)
 		tr = learning.NewPatternTracker(store, zerolog.Nop())
 		wm = watchlist.NewWatchlistManager(store, zerolog.Nop())
 	}
-	return &Bot{client: client, store: store, chatID: chatID, tracker: tr, wl: wm}
+	return &Bot{
+		client:         client,
+		store:          store,
+		chatID:         chatID,
+		tracker:        tr,
+		wl:             wm,
+		allowedChatIDs: make(map[int64]bool),
+		adminChatIDs:   make(map[int64]bool),
+		challenges:     make(map[int64]killswitchChallenge),
+	}
+}
+
+// SetAllowedChats configures allowed and admin Telegram chat IDs.
+func (b *Bot) SetAllowedChats(allowed, admins []int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.allowedChatIDs = make(map[int64]bool, len(allowed))
+	for _, id := range allowed {
+		b.allowedChatIDs[id] = true
+	}
+	b.adminChatIDs = make(map[int64]bool, len(admins))
+	for _, id := range admins {
+		b.adminChatIDs[id] = true
+	}
+}
+
+// AttachAudit attaches an append-only audit logger to the bot.
+func (b *Bot) AttachAudit(al *audit.Logger) {
+	b.audit = al
 }
 
 // SetBacktestRunner attaches a callback for /backtest <strategy>.
@@ -67,18 +111,58 @@ func (b *Bot) Start(ctx context.Context) {
 			if upd.UpdateID >= offset {
 				offset = upd.UpdateID + 1
 			}
-			if upd.Message == nil || !strings.HasPrefix(upd.Message.Text, "/") {
-				continue
-			}
-			reply := b.HandleCommand(ctx, upd.Message.Text)
-			targetChat := fmt.Sprintf("%d", upd.Message.Chat.ID)
-			_ = b.client.SendMessage(ctx, targetChat, reply)
+			b.handleUpdate(ctx, upd)
 		}
 	}
 }
 
-// HandleCommand processes Week 1 + Week 2 Telegram commands.
+func (b *Bot) handleUpdate(ctx context.Context, upd clients.TelegramUpdate) {
+	if upd.Message == nil || !strings.HasPrefix(upd.Message.Text, "/") {
+		return
+	}
+	chatID := upd.Message.Chat.ID
+	if len(b.allowedChatIDs) > 0 && !b.allowedChatIDs[chatID] {
+		log.Warn().Int64("chat_id", chatID).Msg("unauthorized telegram sender")
+		if b.audit != nil {
+			b.audit.Record(ctx, "auth_failure", fmt.Sprintf("telegram:%d", chatID), upd.Message.Text, nil, "denied")
+		}
+		return
+	}
+	if isDestructiveTelegramCmd(upd.Message.Text) && len(b.adminChatIDs) > 0 && !b.adminChatIDs[chatID] {
+		if b.audit != nil {
+			b.audit.Record(ctx, "admin_auth_failure", fmt.Sprintf("telegram:%d", chatID), upd.Message.Text, nil, "denied")
+		}
+		_ = b.client.SendMessage(ctx, fmt.Sprintf("%d", chatID), "⛔ Admin-only command")
+		return
+	}
+	reply := b.HandleCommandForChat(ctx, chatID, upd.Message.Text)
+	_ = b.client.SendMessage(ctx, fmt.Sprintf("%d", chatID), reply)
+}
+
+func isDestructiveTelegramCmd(text string) bool {
+	parts := strings.Fields(strings.TrimSpace(text))
+	if len(parts) == 0 {
+		return false
+	}
+	cmd := strings.ToLower(strings.TrimPrefix(parts[0], "/"))
+	switch cmd {
+	case "stop":
+		return true
+	case "killswitch":
+		return len(parts) >= 2 && (strings.EqualFold(parts[1], "reset") || strings.EqualFold(parts[1], "confirm"))
+	case "watch":
+		return len(parts) >= 2 && strings.EqualFold(parts[1], "remove")
+	}
+	return false
+}
+
+// HandleCommand processes Week 1 + Week 2 + Week 3 + Week 4 Telegram commands.
 func (b *Bot) HandleCommand(ctx context.Context, text string) string {
+	return b.HandleCommandForChat(ctx, 0, text)
+}
+
+// HandleCommandForChat processes Telegram commands with per-chat challenge-response state.
+func (b *Bot) HandleCommandForChat(ctx context.Context, chatID int64, text string) string {
 	parts := strings.Fields(strings.TrimSpace(text))
 	if len(parts) == 0 {
 		return "Commands: /status, /signals, /pnl, /options <symbol>, /learn, /sectors, /breadth, /backtest <strategy>, /watch list|add|remove"
@@ -305,10 +389,47 @@ func (b *Bot) HandleCommand(ctx context.Context, text string) string {
 		if b.store == nil {
 			return "Risk state unavailable"
 		}
-		if len(parts) >= 3 && strings.ToLower(parts[1]) == "reset" {
-			reason := strings.Join(parts[2:], " ")
-			_ = b.store.UpsertRiskState(ctx, time.Now().UTC(), storage.RiskState{KillSwitchActive: false, KillSwitchReason: "telegram reset: " + reason})
-			return "Kill switch reset: " + reason
+		if len(parts) >= 2 && strings.ToLower(parts[1]) == "reset" {
+			reason := "telegram reset"
+			if len(parts) >= 3 {
+				reason = strings.Join(parts[2:], " ")
+			}
+			n, _ := rand.Int(rand.Reader, big.NewInt(900000))
+			code := fmt.Sprintf("%06d", n.Int64()+100000)
+			b.mu.Lock()
+			b.challenges[chatID] = killswitchChallenge{
+				code:      code,
+				reason:    reason,
+				expiresAt: time.Now().UTC().Add(60 * time.Second),
+			}
+			b.mu.Unlock()
+			log.Info().Int64("chat_id", chatID).Msg("kill switch reset challenge issued")
+			if b.audit != nil {
+				b.audit.Record(ctx, "killswitch_reset_challenge", fmt.Sprintf("telegram:%d", chatID), "kill_switch", map[string]interface{}{"reason": reason}, "ok")
+			}
+			return fmt.Sprintf("Confirm within 60s with: /killswitch confirm %s", code)
+		}
+		if len(parts) >= 3 && strings.ToLower(parts[1]) == "confirm" {
+			code := strings.TrimSpace(parts[2])
+			b.mu.Lock()
+			ch, ok := b.challenges[chatID]
+			if ok {
+				delete(b.challenges, chatID)
+			}
+			b.mu.Unlock()
+			if !ok || time.Now().UTC().After(ch.expiresAt) || ch.code != code {
+				log.Warn().Int64("chat_id", chatID).Msg("invalid or expired kill switch confirmation code")
+				if b.audit != nil {
+					b.audit.Record(ctx, "killswitch_reset", fmt.Sprintf("telegram:%d", chatID), "kill_switch", map[string]interface{}{"reason": "invalid_or_expired_code"}, "denied")
+				}
+				return "Invalid or expired confirmation code."
+			}
+			_ = b.store.UpsertRiskState(ctx, time.Now().UTC(), storage.RiskState{KillSwitchActive: false, KillSwitchReason: "telegram reset: " + ch.reason})
+			log.Info().Int64("chat_id", chatID).Str("reason", ch.reason).Msg("kill switch reset confirmed")
+			if b.audit != nil {
+				b.audit.Record(ctx, "killswitch_reset", fmt.Sprintf("telegram:%d", chatID), "kill_switch", map[string]interface{}{"reason": ch.reason}, "ok")
+			}
+			return "Kill switch reset: " + ch.reason
 		}
 		rs, err := b.store.GetRiskState(ctx, time.Now().UTC())
 		if err != nil || rs == nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/harshkushwah5/LVHub/internal/agents"
 	"github.com/harshkushwah5/LVHub/internal/api"
+	"github.com/harshkushwah5/LVHub/internal/audit"
 	"github.com/harshkushwah5/LVHub/internal/bot"
 	"github.com/harshkushwah5/LVHub/internal/bridge"
 	"github.com/harshkushwah5/LVHub/internal/clients"
@@ -25,6 +27,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/exit"
 	"github.com/harshkushwah5/LVHub/internal/gate"
 	"github.com/harshkushwah5/LVHub/internal/learning"
+	"github.com/harshkushwah5/LVHub/internal/logging"
 	"github.com/harshkushwah5/LVHub/internal/manager"
 	"github.com/harshkushwah5/LVHub/internal/realtime"
 	"github.com/harshkushwah5/LVHub/internal/reports"
@@ -36,7 +39,8 @@ import (
 
 func main() {
 	zerolog.TimeFieldFormat = time.RFC3339
-	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: "15:04:05"})
+	redactor := logging.NewSecretRedactor()
+	log.Logger = log.Output(logging.NewRedactingWriter(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: "15:04:05"}, redactor)).Hook(redactor)
 
 	if len(os.Args) < 2 {
 		fmt.Println("Usage: lvhub <serve|run|migrate>")
@@ -56,6 +60,28 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal().Err(err).Msg("failed loading config")
+	}
+	if err := cfg.ValidateSecrets(); err != nil {
+		log.Fatal().Err(err).Msg("secret validation failed")
+	}
+
+	dbSSL := strings.Contains(cfg.DatabaseURL, "sslmode=require") || strings.Contains(cfg.DatabaseURL, "sslmode=verify-full")
+	log.Info().
+		Bool("api_key_set", cfg.APIKey != "").
+		Bool("admin_key_set", cfg.AdminKey != "").
+		Bool("db_ssl", dbSSL).
+		Int("telegram_allowed_chats", len(cfg.TelegramAllowedChatIDs)).
+		Int("telegram_admin_chats", len(cfg.TelegramAdminChatIDs)).
+		Str("env", cfg.AppEnv).
+		Msg("security configuration summary")
+
+	if strings.EqualFold(cfg.AppEnv, "production") {
+		if cfg.APIKey == "" || cfg.AdminKey == "" || !dbSSL || len(cfg.TelegramAdminChatIDs) == 0 {
+			log.Fatal().Msg("production mode requires APIKey, AdminKey, PostgreSQL SSL, and Telegram admin chat IDs")
+		}
+	}
+	if err := storage.CheckDatabaseSSL(cfg.DatabaseURL, cfg.AppEnv, log.Logger); err != nil {
+		log.Fatal().Err(err).Msg("database SSL check failed")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -88,13 +114,16 @@ func main() {
 		agents.NewOptionsChainAgent(angelClient, store, nil),
 	}
 
+	auditLogger := audit.NewLogger(store.Pool, log.Logger)
 	relGate := gate.NewReleaseGate(cfg.Risk, true)
 	lvBridge := bridge.NewLVTradeBridge(cfg.LVTradeBaseURL, nil, store)
+	lvBridge.AttachAudit(auditLogger)
 	mgr := manager.NewResearchManager(agentList, store, relGate, lvBridge, tgClient, cfg.TelegramChatID)
 
 	bus := eventbus.New(log.Logger)
 	pgBus := eventbus.NewPGBus(store.Pool, log.Logger)
 	riskMgr := risk.NewManagerV2(store, bus, cfg.Risk, log.Logger)
+	riskMgr.AttachAudit(auditLogger)
 	smartEntry := entry.New(angelClient, store, bus, log.Logger)
 	mgr.AttachWeek3(bus, riskMgr, smartEntry)
 
@@ -181,10 +210,13 @@ func main() {
 	}()
 
 	tgBot := bot.NewBot(tgClient, store, cfg.TelegramChatID)
+	tgBot.SetAllowedChats(cfg.TelegramAllowedChatIDs, cfg.TelegramAdminChatIDs)
+	tgBot.AttachAudit(auditLogger)
 	go tgBot.Start(ctx)
 
 	h := api.NewHandlers(store)
 	h.AttachWeek3(bus, riskMgr, vixAn)
+	h.AttachSecurity(cfg.APIKey, cfg.AdminKey, auditLogger)
 	srv := api.NewServer(store, h)
 	go func() {
 		<-ctx.Done()

@@ -29,9 +29,19 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	}
 
 	app.Get("/metrics", monitoring.FiberMetricsHandler)
+	app.Get("/api/health", h.GetHealth)
 
 	api := app.Group("/api")
-	api.Get("/health", h.GetHealth)
+	api.Use(RateLimitMiddleware(h.audit))
+	if h.apiKey != "" {
+		api.Use(APIKeyMiddleware(h.apiKey, h.audit))
+	}
+
+	adminMW := func(c *fiber.Ctx) error { return c.Next() }
+	if h.adminKey != "" {
+		adminMW = AdminMiddleware(h.adminKey, h.audit)
+	}
+
 	api.Get("/reports", h.GetReports)
 	api.Get("/signals", h.GetSignals)
 	api.Get("/options/signals", h.GetOptionsSignals)
@@ -50,7 +60,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/backtest/:strategy", h.GetBacktest)
 	api.Get("/watchlist", h.GetWatchlist)
 	api.Post("/watchlist", h.PostWatchlist)
-	api.Delete("/watchlist/:symbol", h.DeleteWatchlist)
+	api.Delete("/watchlist/:symbol", adminMW, h.DeleteWatchlist)
 
 	// Week 3 Endpoints
 	api.Get("/realtime/ticks/:symbol", h.GetRealtimeTicks)
@@ -61,13 +71,23 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/vix", h.GetVIX)
 	api.Get("/session-profiles", h.GetSessionProfiles)
 	api.Get("/risk/state", h.GetRiskState)
-	api.Post("/risk/killswitch/reset", h.PostRiskKillSwitchReset)
+	api.Post("/risk/killswitch/reset", adminMW, h.PostRiskKillSwitchReset)
+	api.Get("/audit", adminMW, h.GetAudit)
 	api.Get("/reports/daily", h.GetDailyReport)
 	api.Get("/reports/weekly", h.GetWeeklyReports)
 	api.Get("/export/trades", h.ExportTradesCSV)
 	api.Get("/export/signals", h.ExportSignalsCSV)
 	api.Get("/export/options", h.ExportOptionsCSV)
-	api.Get("/events/stream", h.SSEHandler)
+	api.Get("/events/stream", func(c *fiber.Ctx) error {
+		if h.sseLimiter != nil {
+			ip := ClientIP(c)
+			if !h.sseLimiter.Acquire(ip) {
+				return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "only 1 concurrent SSE stream allowed per IP"})
+			}
+			defer h.sseLimiter.Release(ip)
+		}
+		return h.SSEHandler(c)
+	})
 
 	return app
 }

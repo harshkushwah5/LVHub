@@ -1,14 +1,17 @@
 # Binaries
 /bin/
+bin/
 /lvhub
 /lvhub.exe
 *.exe
 
 # Secrets & Local Data
 .env
-.env.local
+.env.*
+!.env.example
 *.pem
 *.key
+secrets/
 data/
 *.db
 

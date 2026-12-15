@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rs/zerolog"
 )
 
 // ResearchReportRow represents a row in research_reports.
@@ -84,6 +86,28 @@ type LearningRecordRow struct {
 // Store wraps a pgxpool.Pool for LVHub PostgreSQL persistence.
 type Store struct {
 	Pool *pgxpool.Pool
+}
+
+// CheckDatabaseSSL warns or fails if a non-local PostgreSQL connection lacks sslmode=require or sslmode=verify-full.
+func CheckDatabaseSSL(databaseURL, appEnv string, log zerolog.Logger) error {
+	u, err := url.Parse(databaseURL)
+	if err != nil {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	isLocal := host == "" || host == "localhost" || host == "127.0.0.1" || host == "::1"
+	if isLocal {
+		return nil
+	}
+	sslMode := strings.ToLower(u.Query().Get("sslmode"))
+	if sslMode != "require" && sslMode != "verify-full" {
+		msg := "non-local PostgreSQL connection does not enforce sslmode=require or sslmode=verify-full"
+		if strings.EqualFold(appEnv, "production") {
+			return fmt.Errorf("%s", msg)
+		}
+		log.Warn().Str("host", host).Str("sslmode", sslMode).Msg(msg)
+	}
+	return nil
 }
 
 // NewPostgresStore connects to PostgreSQL with min 2 / max 10 conns, 30m max lifetime, 5m idle.
