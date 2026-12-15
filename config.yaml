@@ -1,0 +1,20 @@
+strategies:
+  - name: orb
+    interval: FIVE_MINUTE
+    sessions: 20
+  - name: vwap_bounce
+    interval: FIVE_MINUTE
+    sessions: 20
+  - name: ma_crossover
+    interval: FIFTEEN_MINUTE
+    sessions: 20
+
+risk:
+  max_capital: 15000
+  max_per_position: 6500
+  max_positions: 3
+  max_risk_per_trade: 750
+  daily_loss_limit: 2000
+
+server:
+  port: 8080
