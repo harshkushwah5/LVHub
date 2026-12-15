@@ -27,6 +27,11 @@ data/models/*
 *.key
 *.db
 data/feedback/*.db
+data/feedback/*.json
+data/metrics/
+data/pipeline_state.json
+data/pipeline.lock
+logs/
 
 # IDE & OS
 .vscode/
