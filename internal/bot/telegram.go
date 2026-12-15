@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,7 +176,7 @@ func isDestructiveTelegramCmd(text string) bool {
 	}
 	cmd := strings.ToLower(strings.TrimPrefix(parts[0], "/"))
 	switch cmd {
-	case "stop", "paper_close", "retire", "promote", "confirm_promote", "backfill_run", "backfill_iv":
+	case "stop", "paper_close", "retire", "promote", "confirm_promote", "backfill_run", "backfill_iv", "lvtrade_import":
 		return true
 	case "composer":
 		return len(parts) >= 2 && !strings.EqualFold(parts[1], "status")
@@ -957,6 +958,33 @@ func (b *Bot) HandleCommandForChat(ctx context.Context, chatID int64, text strin
 			return "IV compute failed: " + err.Error()
 		}
 		return fmt.Sprintf("Computed implied volatility for %d EOD option rows.", n)
+
+	case "lvtrade_import":
+		if b.store == nil {
+			return "LVTrade import unavailable"
+		}
+		lvPath := strings.TrimSpace(os.Getenv("LVTRADE_DATA_PATH"))
+		if lvPath == "" {
+			lvPath = "D:/harsh/Trade tool/data"
+		}
+		imp := backfill.NewLVTradeImporter(b.store, lvPath, zerolog.Nop())
+		go func() { _, _ = imp.ImportAll(context.Background()) }()
+		return fmt.Sprintf("Started LVTrade local import from %s in background.", lvPath)
+
+	case "lvtrade_status":
+		if b.store == nil {
+			return "LVTrade import status unavailable"
+		}
+		rows, err := b.store.GetRecentLVTradeImports(ctx, 10)
+		if err != nil || len(rows) == 0 {
+			return "No LVTrade imports recorded."
+		}
+		var sb strings.Builder
+		sb.WriteString("Recent LVTrade Imports:\n")
+		for _, r := range rows {
+			sb.WriteString(fmt.Sprintf("- %s [%s]: read=%d inserted=%d skipped=%d\n", r.ImportType, r.Status, r.RowsRead, r.RowsInserted, r.RowsSkipped))
+		}
+		return sb.String()
 
 	default:
 		return "Commands: /status, /signals, /pnl, /options <symbol>, /options_signals, /options_trades, /options_perf <symbol> [days], /learn, /sectors, /breadth, /backtest <strategy>, /watch"

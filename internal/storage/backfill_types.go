@@ -70,3 +70,16 @@ type SectorRec struct {
 	ChangePct float64 `json:"change_pct"`
 	Volume    int64   `json:"volume"`
 }
+
+// LVTradeImportRecord represents an audit row in lvtrade_imports.
+type LVTradeImportRecord struct {
+	ID           int       `json:"id"`
+	ImportType   string    `json:"import_type"`
+	SourcePath   string    `json:"source_path"`
+	RowsRead     int       `json:"rows_read"`
+	RowsInserted int       `json:"rows_inserted"`
+	RowsSkipped  int       `json:"rows_skipped"`
+	Status       string    `json:"status"`
+	ErrorMessage string    `json:"error_message,omitempty"`
+	ImportedAt   time.Time `json:"imported_at"`
+}

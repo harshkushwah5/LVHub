@@ -1410,3 +1410,43 @@ func (h *Handlers) GetHistoricalVIX(c *fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{"count": len(rows), "vix": rows})
 }
+
+// PostLVTradeImport handles POST /api/backfill/lvtrade-import (admin-only).
+func (h *Handlers) PostLVTradeImport(c *fiber.Ctx) error {
+	var body struct {
+		LVTradePath string `json:"lvtrade_path"`
+	}
+	_ = c.BodyParser(&body)
+	if body.LVTradePath == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "lvtrade_path is required"})
+	}
+	if h.store == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "storage unavailable"})
+	}
+	imp := backfill.NewLVTradeImporter(h.store, body.LVTradePath, zerolog.Nop())
+	res, err := imp.ImportAll(c.Context())
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	email, _ := c.Locals("user_email").(string)
+	if h.audit != nil {
+		h.audit.Record(c.Context(), "lvtrade_import", "api:"+email, body.LVTradePath, map[string]interface{}{
+			"history_inserted": res.HistoryCandles.RowsInserted,
+			"shadow_inserted":  res.ShadowCandles.RowsInserted,
+		}, "ok")
+	}
+	return c.JSON(res)
+}
+
+// GetLVTradeImports handles GET /api/backfill/lvtrade-imports?limit=20.
+func (h *Handlers) GetLVTradeImports(c *fiber.Ctx) error {
+	limit, _ := strconv.Atoi(c.Query("limit", "20"))
+	if h.store == nil {
+		return c.JSON(fiber.Map{"count": 0, "imports": []any{}})
+	}
+	rows, err := h.store.GetRecentLVTradeImports(c.Context(), limit)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"count": len(rows), "imports": rows})
+}

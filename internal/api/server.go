@@ -118,6 +118,8 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/historical/candles", h.GetHistoricalCandles)
 	api.Get("/historical/options", h.GetHistoricalOptions)
 	api.Get("/historical/vix", h.GetHistoricalVIX)
+	api.Post("/backfill/lvtrade-import", adminMW, h.PostLVTradeImport)
+	api.Get("/backfill/lvtrade-imports", h.GetLVTradeImports)
 	api.Get("/reports/daily", h.GetDailyReport)
 	api.Get("/reports/weekly", h.GetWeeklyReports)
 	api.Get("/export/trades", h.ExportTradesCSV)

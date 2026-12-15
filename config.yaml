@@ -99,3 +99,8 @@ backfill:
   sleep_between_bhavcopy_days_ms: 1000
   iv_compute_batch_size: 1000
   iv_newton_max_iter: 50
+  lvtrade:
+    default_path: "D:/harsh/Trade tool/data"
+    candles_timeframe: "FIVE_MINUTE"
+    shadow_timeframe: "ONE_MINUTE"
+    include_option_obs: true
