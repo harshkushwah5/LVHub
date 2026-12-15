@@ -1,0 +1,51 @@
+watchlist:
+  - symbol: ANGELONE
+    token: "324"
+    sector: FINTECH
+    added: "2026-12-20"
+    reason: "Rank #1 volatility screener (ATR 3.68%)"
+  - symbol: PAYTM
+    token: "6705"
+    sector: FINTECH
+    added: "2026-12-20"
+    reason: "Rank #2 volatility screener (ATR 3.60%)"
+  - symbol: TMCV
+    token: "759782"
+    sector: AUTO
+    added: "2026-12-20"
+    reason: "Rank #3 volatility screener (ATR 3.66%)"
+  - symbol: ADANIENSOL
+    token: "10217"
+    sector: ENERGY
+    added: "2026-12-20"
+    reason: "Rank #4 volatility screener (ATR 3.49%)"
+  - symbol: ADANIGREEN
+    token: "3563"
+    sector: ENERGY
+    added: "2026-12-20"
+    reason: "Rank #5 volatility screener (ATR 3.50%)"
+  - symbol: COCHINSHIP
+    token: "21508"
+    sector: DEFENCE
+    added: "2026-12-20"
+    reason: "Rank #6 volatility screener (ATR 3.61%)"
+  - symbol: MCX
+    token: "31181"
+    sector: EXCHANGE
+    added: "2026-12-20"
+    reason: "Rank #7 volatility screener (ATR 3.34%)"
+  - symbol: BSE
+    token: "19585"
+    sector: EXCHANGE
+    added: "2026-12-20"
+    reason: "Rank #8 volatility screener (ATR 3.43%)"
+  - symbol: GODREJPROP
+    token: "17875"
+    sector: REALTY
+    added: "2026-12-20"
+    reason: "Rank #9 volatility screener (ATR 3.22%)"
+  - symbol: MAZDOCK
+    token: "509"
+    sector: DEFENCE
+    added: "2026-12-20"
+    reason: "Rank #10 volatility screener (ATR 3.23%)"

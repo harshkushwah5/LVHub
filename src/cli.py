@@ -26,6 +26,7 @@ from src.core.reporting import (
     generate_strategy_comparison_report,
     load_lvtrade_fii_dii,
 )
+from src.core.watchlist import WatchlistManager
 from src.data_ingestion.market_loader import generate_synthetic_ohlcv
 from src.feedback.ingester import FeedbackIngester
 from src.feedback.tracker import PerformanceTracker
@@ -461,6 +462,26 @@ def backtest_cmd(
     return agent.run_single(strategy=strategy, symbol=symbol)
 
 
+def watchlist_cmd(
+    action: str | None = None,
+    symbol: str | None = None,
+    token: str = "",
+    sector: str = "GENERAL",
+    reason: str = "",
+    yaml_path: str | Path = Path("config/watchlist.yaml"),
+) -> dict[str, Any]:
+    """List, add, or remove symbols in config/watchlist.yaml."""
+    mgr = WatchlistManager(yaml_path=yaml_path)
+    if action == "add" and symbol:
+        item = mgr.add_to_watchlist(symbol=symbol, token=token, sector=sector, reason=reason)
+        return {"action": "added", "item": item.to_dict()}
+    if action == "remove" and symbol:
+        removed = mgr.remove_from_watchlist(symbol=symbol)
+        return {"action": "removed", "symbol": symbol.upper(), "removed": removed}
+    items = [it.to_dict() for it in mgr.get_watchlist()]
+    return {"count": len(items), "watchlist": items}
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser for python -m src.cli."""
     parser = argparse.ArgumentParser(prog="lvhub", description="LVHub Research CLI Runner")
@@ -506,6 +527,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_bt.add_argument("--strategy", default="ema_crossover", help="Strategy name")
     p_bt.add_argument("--symbol", default="NIFTY", help="Symbol to backtest")
     p_bt.add_argument("--all", action="store_true", dest="compare_all", help="Compare all strategies")
+
+    p_wl = sub.add_parser("watchlist", help="Manage LVHub stock watchlist")
+    p_wl.add_argument("wl_action", nargs="?", choices=["add", "remove"], default=None)
+    p_wl.add_argument("wl_symbol", nargs="?", default=None)
+    p_wl.add_argument("--token", default="", help="Angel One token")
+    p_wl.add_argument("--sector", default="GENERAL", help="Sector name")
+    p_wl.add_argument("--reason", default="", help="Reason for adding")
     return parser
 
 
@@ -544,6 +572,14 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
             strategy=args.strategy,
             symbol=args.symbol,
             compare_all=args.compare_all,
+        )
+    elif args.command == "watchlist":
+        output = watchlist_cmd(
+            action=args.wl_action,
+            symbol=args.wl_symbol,
+            token=args.token,
+            sector=args.sector,
+            reason=args.reason,
         )
     else:
         parser.print_help()

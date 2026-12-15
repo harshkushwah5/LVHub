@@ -23,6 +23,7 @@
 
   <nav class="tabs">
     <button class="tab-btn active" id="tab-overview-btn" onclick="switchTab('overview')">Overview</button>
+    <button class="tab-btn secondary" id="tab-watchlist-btn" onclick="switchTab('watchlist')">Watchlist</button>
     <button class="tab-btn secondary" id="tab-monitor-btn" onclick="switchTab('monitor')">System Monitor</button>
   </nav>
 
@@ -64,6 +65,60 @@
     </section>
   </main>
 
+  <main id="tab-watchlist" class="hidden">
+    <section class="card card-wide">
+      <h2>Watchlist Analysis</h2>
+      <div id="watchlist-summary" class="muted">Loading...</div>
+      <div class="table-wrap">
+        <table id="watchlist-table">
+          <thead>
+            <tr>
+              <th class="sortable" onclick="sortWatchlist('symbol')">Symbol</th>
+              <th class="sortable" onclick="sortWatchlist('sector')">Sector</th>
+              <th class="sortable" onclick="sortWatchlist('trend')">Trend</th>
+              <th class="sortable" onclick="sortWatchlist('rsi14')">RSI</th>
+              <th class="sortable" onclick="sortWatchlist('atr_pct')">ATR%</th>
+              <th class="sortable" onclick="sortWatchlist('volume')">Volume</th>
+              <th class="sortable" onclick="sortWatchlist('signal')">Signal</th>
+            </tr>
+          </thead>
+          <tbody id="watchlist-tbody">
+            <tr><td colspan="7" class="muted">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Portfolio Open Positions</h2>
+      <div id="portfolio-summary" class="muted">Loading...</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Qty</th>
+              <th>Avg Price</th>
+              <th>Current</th>
+              <th>P&amp;L</th>
+              <th>Trend</th>
+            </tr>
+          </thead>
+          <tbody id="portfolio-tbody">
+            <tr><td colspan="6" class="muted">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 style="margin:1rem 0 0.4rem;font-size:0.9rem;color:var(--yellow);">Risk Warnings</h3>
+      <ul id="portfolio-warnings"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Portfolio Sector Exposure</h2>
+      <div class="chart-wrap" style="height:260px;"><canvas id="sectorPieChart"></canvas></div>
+    </section>
+  </main>
+
   <main id="tab-monitor" class="hidden">
     <section class="card">
       <h2>Component Health &amp; Uptime</h2>
@@ -93,23 +148,70 @@
     let pnlChartObj = null;
     let apiCallsChartObj = null;
     let errorRateChartObj = null;
+    let sectorPieChartObj = null;
+    let watchlistRows = [];
+    let watchlistSort = { col: "rank_score", dir: -1 };
 
     function switchTab(tab) {
-      const ov = document.getElementById("tab-overview");
-      const mon = document.getElementById("tab-monitor");
-      const ovBtn = document.getElementById("tab-overview-btn");
-      const monBtn = document.getElementById("tab-monitor-btn");
-      if (tab === "monitor") {
-        ov.classList.add("hidden");
-        mon.classList.remove("hidden");
-        monBtn.classList.add("active"); monBtn.classList.remove("secondary");
-        ovBtn.classList.remove("active"); ovBtn.classList.add("secondary");
+      const tabs = ["overview", "watchlist", "monitor"];
+      tabs.forEach(t => {
+        const el = document.getElementById(`tab-${t}`);
+        const btn = document.getElementById(`tab-${t}-btn`);
+        if (!el || !btn) return;
+        if (t === tab) {
+          el.classList.remove("hidden");
+          btn.classList.add("active"); btn.classList.remove("secondary");
+        } else {
+          el.classList.add("hidden");
+          btn.classList.remove("active"); btn.classList.add("secondary");
+        }
+      });
+    }
+
+    function trendBadgeClass(trend) {
+      const t = (trend || "").toLowerCase();
+      if (t === "bullish") return "badge-green";
+      if (t === "bearish") return "badge-red";
+      return "badge-gray";
+    }
+
+    function sortWatchlist(col) {
+      if (watchlistSort.col === col) {
+        watchlistSort.dir *= -1;
       } else {
-        mon.classList.add("hidden");
-        ov.classList.remove("hidden");
-        ovBtn.classList.add("active"); ovBtn.classList.remove("secondary");
-        monBtn.classList.remove("active"); monBtn.classList.add("secondary");
+        watchlistSort.col = col;
+        watchlistSort.dir = (col === "symbol" || col === "sector" || col === "trend" || col === "signal") ? 1 : -1;
       }
+      renderWatchlistTable();
+    }
+
+    function renderWatchlistTable() {
+      const tbody = document.getElementById("watchlist-tbody");
+      if (!tbody) return;
+      if (!watchlistRows.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">No watchlist data available.</td></tr>';
+        return;
+      }
+      const sorted = [...watchlistRows].sort((a, b) => {
+        const va = a[watchlistSort.col];
+        const vb = b[watchlistSort.col];
+        if (typeof va === "number" && typeof vb === "number") return (va - vb) * watchlistSort.dir;
+        return String(va ?? "").localeCompare(String(vb ?? "")) * watchlistSort.dir;
+      });
+      tbody.innerHTML = sorted.map(row => {
+        const trend = String(row.trend || "SIDEWAYS").toUpperCase();
+        const rowCls = trend === "BULLISH" ? "row-bullish" : (trend === "BEARISH" ? "row-bearish" : "row-sideways");
+        const signal = row.signal || (row.flags && row.flags.length ? row.flags.join(", ") : "HOLD");
+        return `<tr class="${rowCls}">
+          <td><strong>${row.symbol}</strong></td>
+          <td>${row.sector || "GENERAL"}</td>
+          <td><span class="badge ${trendBadgeClass(trend)}">${trend}</span></td>
+          <td>${row.rsi14 !== undefined ? Number(row.rsi14).toFixed(1) : "-"}</td>
+          <td>${row.atr_pct !== undefined ? Number(row.atr_pct).toFixed(2) + "%" : "-"}</td>
+          <td>${row.volume !== undefined ? Number(row.volume).toLocaleString() : "-"}</td>
+          <td>${signal}</td>
+        </tr>`;
+      }).join("");
     }
 
     function badgeClass(status) {
@@ -125,7 +227,7 @@
     }
 
     async function loadAll() {
-      const [health, trend, trendHist, sent, brief, fb, gate, mon] = await Promise.all([
+      const [health, trend, trendHist, sent, brief, fb, gate, mon, wl, pf] = await Promise.all([
         fetchJson("/api/health"),
         fetchJson("/api/trend/latest"),
         fetchJson("/api/trend/history?days=7"),
@@ -133,7 +235,9 @@
         fetchJson("/api/brief/latest"),
         fetchJson("/api/feedback/performance"),
         fetchJson("/api/gate/status"),
-        fetchJson("/api/monitoring/summary")
+        fetchJson("/api/monitoring/summary"),
+        fetchJson("/api/watchlist").catch(() => ({ items: [], latest_analysis: null })),
+        fetchJson("/api/portfolio").catch(() => ({ positions: [], sector_exposure_pct: {}, risk_warnings: [] }))
       ]);
 
       document.getElementById("health-badge").innerHTML =
@@ -225,6 +329,67 @@
         data: {
           labels: err7d.map(x => x.date),
           datasets: [{ label: "Error Rate %", data: err7d.map(x => x.error_rate_pct), borderColor: "#ef4444", tension: 0.25 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      // Watchlist & Portfolio population
+      const analysis = wl.latest_analysis || {};
+      const analyzedItems = analysis.stocks || analysis.items || [];
+      if (analyzedItems.length) {
+        watchlistRows = analyzedItems.map(item => ({
+          ...item,
+          signal: (item.flags && item.flags.length) ? item.flags.join(", ") : item.trend || "HOLD"
+        }));
+      } else {
+        watchlistRows = (wl.items || []).map(item => ({
+          symbol: item.symbol,
+          sector: item.sector,
+          trend: "SIDEWAYS",
+          rsi14: 0,
+          atr_pct: 0,
+          volume: 0,
+          signal: "NO DATA",
+          rank_score: 0
+        }));
+      }
+      document.getElementById("watchlist-summary").textContent =
+        `Tracked: ${(wl.items || []).length} symbols | Analyzed: ${analyzedItems.length}`;
+      renderWatchlistTable();
+
+      const positions = pf.positions || [];
+      document.getElementById("portfolio-summary").textContent =
+        `Invested: ₹${(pf.total_invested || 0).toFixed(2)} | Current: ₹${(pf.current_value || 0).toFixed(2)} | Unrealized P&L: ₹${(pf.unrealized_pnl || 0).toFixed(2)}`;
+      const pfTbody = document.getElementById("portfolio-tbody");
+      pfTbody.innerHTML = positions.length
+        ? positions.map(p => `<tr>
+            <td><strong>${p.symbol}</strong></td>
+            <td>${p.qty}</td>
+            <td>${Number(p.avg_price || 0).toFixed(2)}</td>
+            <td>${Number(p.current_price || 0).toFixed(2)}</td>
+            <td><span class="badge ${(p.unrealized_pnl || 0) >= 0 ? 'badge-green' : 'badge-red'}">${Number(p.unrealized_pnl || 0).toFixed(2)}</span></td>
+            <td><span class="badge ${trendBadgeClass(p.trend)}">${p.trend || "UNKNOWN"}</span></td>
+          </tr>`).join("")
+        : '<tr><td colspan="6" class="muted">No open positions.</td></tr>';
+
+      const warnings = pf.risk_warnings || [];
+      document.getElementById("portfolio-warnings").innerHTML = warnings.length
+        ? warnings.map(w => `<li>${w}</li>`).join("")
+        : '<li class="muted">No risk warnings.</li>';
+
+      const sectorPct = pf.sector_exposure_pct || {};
+      const sCtx = document.getElementById("sectorPieChart").getContext("2d");
+      if (sectorPieChartObj) sectorPieChartObj.destroy();
+      const sLabels = Object.keys(sectorPct);
+      const sValues = Object.values(sectorPct);
+      sectorPieChartObj = new Chart(sCtx, {
+        type: "pie",
+        data: {
+          labels: sLabels.length ? sLabels : ["No Exposure"],
+          datasets: [{
+            data: sValues.length ? sValues : [100],
+            backgroundColor: ["#38bdf8", "#22c55e", "#a855f7", "#eab308", "#ef4444", "#f97316"]
+          }]
         },
         options: { responsive: true, maintainAspectRatio: false }
       });

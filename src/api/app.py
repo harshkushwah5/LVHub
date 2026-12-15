@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from src.agents.market_trend.watchlist_analyzer import analyze_watchlist
 from src.agents.release_gate import ReleaseGate
 from src.agents.research_manager import ResearchManager
 from src.agents.strategy.agent import StrategyTestingAgentV2
@@ -25,8 +26,10 @@ from src.analytics.trend_analyzer import analyze_trend
 from src.config import Settings, get_settings
 from src.core.circuit_breaker import get_circuit_registry
 from src.core.shared_core import SharedResearchCore
+from src.core.watchlist import WatchlistManager
 from src.data_ingestion.tavily_news import TavilyNewsClient, TavilyNotConfiguredError
 from src.feedback.ingester import FeedbackIngester
+from src.feedback.portfolio import PortfolioAnalyzer
 from src.feedback.tracker import PerformanceTracker
 from src.feedback.trade_reader import TradeReader
 from src.gate.release_gate import ReleaseGateV2
@@ -550,6 +553,61 @@ def create_app(
         if strategy:
             return agent.run_single(strategy=strategy, symbol=symbol)
         return agent.run_weekly_comparison(symbol=symbol)
+
+    @application.get("/api/watchlist")
+    async def api_watchlist() -> dict[str, object]:
+        watchlist_path = Path("config/watchlist.yaml")
+        manager = WatchlistManager(yaml_path=watchlist_path)
+        items = [item.to_dict() for item in manager.get_watchlist()]
+        latest_path = cfg.processed_data_dir / "watchlist" / "latest.json"
+        latest_report = json.loads(latest_path.read_text(encoding="utf-8")) if latest_path.is_file() else None
+        return {
+            "count": len(items),
+            "items": items,
+            "latest_analysis": latest_report,
+        }
+
+    @application.post("/api/watchlist/add", dependencies=[Depends(verify_api_key)])
+    async def api_watchlist_add(payload: dict[str, object]) -> dict[str, object]:
+        symbol = str(payload.get("symbol") or "").strip().upper()
+        if not symbol:
+            raise HTTPException(status_code=400, detail="symbol is required")
+        token = str(payload.get("token") or "")
+        sector = str(payload.get("sector") or "GENERAL")
+        reason = str(payload.get("reason") or "")
+        manager = WatchlistManager(yaml_path=Path("config/watchlist.yaml"))
+        item = manager.add_to_watchlist(symbol=symbol, token=token, sector=sector, reason=reason)
+        return {"status": "added", "item": item.to_dict()}
+
+    @application.delete("/api/watchlist/{symbol}", dependencies=[Depends(verify_api_key)])
+    async def api_watchlist_remove(symbol: str) -> dict[str, object]:
+        manager = WatchlistManager(yaml_path=Path("config/watchlist.yaml"))
+        removed = manager.remove_from_watchlist(symbol)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"Symbol '{symbol.upper()}' not found in watchlist")
+        return {"status": "removed", "symbol": symbol.upper()}
+
+    @application.get("/api/watchlist/report")
+    async def api_watchlist_report(run: bool = False) -> dict[str, object]:
+        processed_dir = cfg.processed_data_dir / "watchlist"
+        latest_path = processed_dir / "latest.json"
+        if run or not latest_path.is_file():
+            return analyze_watchlist(
+                watchlist_path=Path("config/watchlist.yaml"),
+                raw_market_dir=cfg.data_dir / "raw" / "market",
+                processed_watchlist_dir=processed_dir,
+            )
+        return json.loads(latest_path.read_text(encoding="utf-8"))
+
+    @application.get("/api/portfolio")
+    async def api_portfolio() -> dict[str, object]:
+        analyzer = PortfolioAnalyzer(
+            lvtrade_db_path=cfg.lvtrade_db_path,
+            watchlist_path=Path("config/watchlist.yaml"),
+            raw_market_dir=cfg.data_dir / "raw" / "market",
+            processed_trends_dir=cfg.processed_data_dir / "trends",
+        )
+        return analyzer.get_portfolio_summary()
 
     @application.get("/api/status")
     async def api_status() -> dict[str, object]:
