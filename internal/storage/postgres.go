@@ -50,6 +50,11 @@ type OptionsSnapshotRow struct {
 	IV         float64   `json:"iv"`
 	LTP        float64   `json:"ltp"`
 	ChangeOI   int       `json:"change_oi"`
+	Bid        float64   `json:"bid"`
+	Ask        float64   `json:"ask"`
+	SpreadPct  float64   `json:"spread_pct"`
+	LotSize    int       `json:"lot_size"`
+	Token      string    `json:"token"`
 	CapturedAt time.Time `json:"captured_at"`
 }
 
@@ -287,13 +292,18 @@ func scanSignals(rows interface {
 
 // InsertOptionsSnapshot inserts a strike row into options_chain_snapshots.
 func (s *Store) InsertOptionsSnapshot(ctx context.Context, row OptionsSnapshotRow) (int64, error) {
+	lotSize := row.LotSize
+	if lotSize <= 0 {
+		lotSize = 75
+	}
 	var id int64
 	err := s.Pool.QueryRow(
 		ctx,
 		`INSERT INTO options_chain_snapshots
-		 (symbol, expiry, strike, option_type, oi, volume, iv, ltp, change_oi)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		 (symbol, expiry, strike, option_type, oi, volume, iv, ltp, change_oi, bid, ask, spread_pct, lot_size, token)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
 		row.Symbol, row.Expiry, row.Strike, row.OptionType, row.OI, row.Volume, row.IV, row.LTP, row.ChangeOI,
+		row.Bid, row.Ask, row.SpreadPct, lotSize, row.Token,
 	).Scan(&id)
 	return id, err
 }
@@ -302,7 +312,8 @@ func (s *Store) InsertOptionsSnapshot(ctx context.Context, row OptionsSnapshotRo
 func (s *Store) GetLatestOptionsSnapshot(ctx context.Context, symbol string) ([]OptionsSnapshotRow, error) {
 	rows, err := s.Pool.Query(
 		ctx,
-		`SELECT id, symbol, expiry, strike, option_type, oi, volume, iv, ltp, change_oi, captured_at
+		`SELECT id, symbol, expiry, strike, option_type, oi, volume, iv, ltp, change_oi,
+		        COALESCE(bid, 0), COALESCE(ask, 0), COALESCE(spread_pct, 0), COALESCE(lot_size, 75), COALESCE(token, ''), captured_at
 		 FROM options_chain_snapshots
 		 WHERE symbol = $1
 		   AND captured_at = (SELECT MAX(captured_at) FROM options_chain_snapshots WHERE symbol = $1)
@@ -317,7 +328,10 @@ func (s *Store) GetLatestOptionsSnapshot(ctx context.Context, symbol string) ([]
 	var out []OptionsSnapshotRow
 	for rows.Next() {
 		var r OptionsSnapshotRow
-		if err := rows.Scan(&r.ID, &r.Symbol, &r.Expiry, &r.Strike, &r.OptionType, &r.OI, &r.Volume, &r.IV, &r.LTP, &r.ChangeOI, &r.CapturedAt); err != nil {
+		if err := rows.Scan(
+			&r.ID, &r.Symbol, &r.Expiry, &r.Strike, &r.OptionType, &r.OI, &r.Volume, &r.IV, &r.LTP, &r.ChangeOI,
+			&r.Bid, &r.Ask, &r.SpreadPct, &r.LotSize, &r.Token, &r.CapturedAt,
+		); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

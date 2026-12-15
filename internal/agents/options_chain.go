@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/harshkushwah5/LVHub/internal/clients"
@@ -234,6 +235,173 @@ func AnalyzeOptionsChain(symbol string, spot float64, quotes []clients.OptionQuo
 	return res
 }
 
+// ComputeSpreadPct computes bid-ask spread percentage relative to midpoint.
+func ComputeSpreadPct(bid, ask float64) float64 {
+	if ask > bid && ask > 0 {
+		mid := (bid + ask) / 2.0
+		if mid > 0 {
+			return math.Round(((ask-bid)/mid)*10000) / 100
+		}
+	}
+	return 0.0
+}
+
+// LotSizeForSymbol returns 15 for BANKNIFTY and 75 for NIFTY.
+func LotSizeForSymbol(symbol string) int {
+	if strings.EqualFold(symbol, "BANKNIFTY") {
+		return 15
+	}
+	return 75
+}
+
+// BuildOptionsSnapshot constructs an enriched OptionsSnapshotRow with bid/ask/spread/lot_size/token.
+func BuildOptionsSnapshot(symbol string, expDate time.Time, oq clients.OptionQuote) storage.OptionsSnapshotRow {
+	return storage.OptionsSnapshotRow{
+		Symbol:     symbol,
+		Expiry:     expDate,
+		Strike:     oq.Strike,
+		OptionType: oq.OptionType,
+		OI:         oq.OI,
+		Volume:     oq.Volume,
+		IV:         oq.IV,
+		LTP:        oq.LTP,
+		ChangeOI:   oq.ChangeOI,
+		Bid:        oq.Bid,
+		Ask:        oq.Ask,
+		SpreadPct:  ComputeSpreadPct(oq.Bid, oq.Ask),
+		LotSize:    LotSizeForSymbol(symbol),
+		Token:      oq.Token,
+	}
+}
+
+// BuildOptionsSignal constructs a CE/PE/WAIT OptionsSignal with strike selection, premium, 30% SL, and top 3 reasons.
+func BuildOptionsSignal(symbol string, spot float64, expiry time.Time, quotes []clients.OptionQuote, an OptionsAnalysis) storage.OptionsSignal {
+	direction := "WAIT"
+	if an.Confidence >= 0.3 {
+		if an.Score > 0 {
+			direction = "CE"
+		} else if an.Score < 0 {
+			direction = "PE"
+		}
+	}
+
+	lotSize := LotSizeForSymbol(symbol)
+	selectedStrike := 0.0
+	premium := 0.0
+
+	if direction == "CE" || direction == "PE" {
+		bestDist := math.Inf(1)
+		// First pass: ATM or 1-step OTM in signal direction
+		for _, q := range quotes {
+			if q.OptionType != direction {
+				continue
+			}
+			if direction == "CE" && q.Strike < spot {
+				continue
+			}
+			if direction == "PE" && q.Strike > spot {
+				continue
+			}
+			d := math.Abs(q.Strike - spot)
+			if d < bestDist {
+				bestDist = d
+				selectedStrike = q.Strike
+				premium = q.LTP
+			}
+		}
+		// Fallback to closest strike of matching type
+		if selectedStrike == 0 {
+			for _, q := range quotes {
+				if q.OptionType != direction {
+					continue
+				}
+				d := math.Abs(q.Strike - spot)
+				if d < bestDist {
+					bestDist = d
+					selectedStrike = q.Strike
+					premium = q.LTP
+				}
+			}
+		}
+	}
+
+	// Top 3 scoring factors by magnitude
+	type factor struct {
+		name   string
+		weight float64
+	}
+	var factors []factor
+	switch an.Buildup {
+	case "long_buildup":
+		factors = append(factors, factor{"long_buildup", 0.30})
+	case "short_buildup":
+		factors = append(factors, factor{"short_buildup", 0.30})
+	}
+	if an.OIPCR > 1.2 {
+		factors = append(factors, factor{"PCR_oversold", 0.25})
+	} else if an.OIPCR > 0 && an.OIPCR < 0.7 {
+		factors = append(factors, factor{"PCR_overbought", 0.25})
+	}
+	if an.IVPercentile > 80 {
+		factors = append(factors, factor{"IV_extreme", 0.20})
+	} else if an.IVPercentile > 0 && an.IVPercentile < 20 {
+		factors = append(factors, factor{"IV_low", 0.10})
+	}
+	if an.MaxPain > 0 {
+		if spot < an.MaxPain {
+			factors = append(factors, factor{"max_pain_above_spot", 0.15})
+		} else if spot > an.MaxPain {
+			factors = append(factors, factor{"max_pain_below_spot", 0.15})
+		}
+	}
+	if an.MaxCallOIStrike > spot {
+		factors = append(factors, factor{"call_wall_above_spot", 0.15})
+	}
+	if an.MaxPutOIStrike > 0 && an.MaxPutOIStrike < spot {
+		factors = append(factors, factor{"put_wall_below_spot", 0.15})
+	}
+	if an.PCRTrend == "rising" {
+		factors = append(factors, factor{"PCR_rising", 0.10})
+	}
+	if an.IVSkew > 0 {
+		factors = append(factors, factor{"IV_skew_positive", 0.10})
+	}
+
+	sort.Slice(factors, func(i, j int) bool { return factors[i].weight > factors[j].weight })
+	if len(factors) > 3 {
+		factors = factors[:3]
+	}
+	names := make([]string, len(factors))
+	for i, f := range factors {
+		names[i] = f.name
+	}
+	reason := strings.Join(names, ", ")
+	if direction == "WAIT" && reason == "" {
+		reason = "insufficient confluence"
+	}
+
+	stopLoss := math.Round(premium*0.7*100) / 100
+	conf100 := math.Round(an.Confidence*10000) / 100
+
+	return storage.OptionsSignal{
+		Symbol:     symbol,
+		Direction:  direction,
+		Confidence: conf100,
+		Strike:     selectedStrike,
+		Expiry:     expiry,
+		Premium:    premium,
+		LotSize:    lotSize,
+		StopLoss:   stopLoss,
+		Reason:     reason,
+		Context: map[string]interface{}{
+			"pcr":      an.OIPCR,
+			"max_pain": an.MaxPain,
+			"iv_pct":   an.IVPercentile,
+			"buildup":  an.Buildup,
+		},
+	}
+}
+
 // Run fetches and analyzes NIFTY + BANKNIFTY options chains and stores snapshots/reports/signals.
 func (a *OptionsChainAgent) Run(ctx context.Context) (*AgentReport, error) {
 	now := time.Now().UTC()
@@ -261,26 +429,16 @@ func (a *OptionsChainAgent) Run(ctx context.Context) (*AgentReport, error) {
 
 		var prevSnap []storage.OptionsSnapshotRow
 		var pcrHist, ivHist []float64
+		expDate, parseErr := time.Parse("2006-01-02", expiry)
+		if parseErr != nil {
+			expDate = now
+		}
 		if a.store != nil {
 			prevSnap, _ = a.store.GetLatestOptionsSnapshot(ctx, sym)
 			pcrHist, _ = a.store.GetPCRHistory(ctx, sym, 5)
 			ivHist, _ = a.store.GetIVHistory(ctx, sym, 20)
-			expDate, parseErr := time.Parse("2006-01-02", expiry)
-			if parseErr != nil {
-				expDate = now
-			}
 			for _, oq := range quotes {
-				_, _ = a.store.InsertOptionsSnapshot(ctx, storage.OptionsSnapshotRow{
-					Symbol:     sym,
-					Expiry:     expDate,
-					Strike:     oq.Strike,
-					OptionType: oq.OptionType,
-					OI:         oq.OI,
-					Volume:     oq.Volume,
-					IV:         oq.IV,
-					LTP:        oq.LTP,
-					ChangeOI:   oq.ChangeOI,
-				})
+				_, _ = a.store.InsertOptionsSnapshot(ctx, BuildOptionsSnapshot(sym, expDate, oq))
 			}
 		}
 
@@ -310,6 +468,8 @@ func (a *OptionsChainAgent) Run(ctx context.Context) (*AgentReport, error) {
 			}
 			_, _ = a.store.InsertReport(ctx, a.Name(), "options_analysis", sym, dataMap, an.Confidence)
 			_, _ = a.store.InsertSignal(ctx, a.Name(), sig.Type, sig.Symbol, sig.Direction, sig.Strength, dataMap)
+			optSig := BuildOptionsSignal(sym, q.LTP, expDate, quotes, an)
+			_, _ = a.store.InsertOptionsSignal(ctx, optSig)
 		}
 	}
 

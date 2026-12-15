@@ -34,6 +34,9 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/health", h.GetHealth)
 	api.Get("/reports", h.GetReports)
 	api.Get("/signals", h.GetSignals)
+	api.Get("/options/signals", h.GetOptionsSignals)
+	api.Get("/options/trades", h.GetOptionsTrades)
+	api.Get("/options/performance", h.GetOptionsPerformance)
 	api.Get("/options/:symbol", h.GetOptionsBySymbol)
 	api.Get("/pnl/daily", h.GetDailyPnL)
 

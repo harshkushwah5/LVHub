@@ -49,6 +49,8 @@ type OptionQuote struct {
 	IV         float64 `json:"iv"`
 	LTP        float64 `json:"ltp"`
 	ChangeOI   int     `json:"change_oi"`
+	Bid        float64 `json:"bid"`
+	Ask        float64 `json:"ask"`
 	Token      string  `json:"token"`
 }
 
@@ -205,6 +207,10 @@ func (c *AngelClient) GetOptionChain(ctx context.Context, symbol, expiry string,
 					StrikePrice   float64 `json:"strikePrice"`
 					OptionType    string  `json:"optionType"`
 					ChangeOI      int     `json:"netChangeOpnInterest"`
+					Depth         struct {
+						Buy  []struct{ Price float64 `json:"price"` } `json:"buy"`
+						Sell []struct{ Price float64 `json:"price"` } `json:"sell"`
+					} `json:"depth"`
 				} `json:"fetched"`
 			} `json:"data"`
 		}
@@ -215,6 +221,13 @@ func (c *AngelClient) GetOptionChain(ctx context.Context, symbol, expiry string,
 			return out, fmt.Errorf("angel option chain failed: %s", resp.Message)
 		}
 		for _, q := range resp.Data.Fetched {
+			var bid, ask float64
+			if len(q.Depth.Buy) > 0 {
+				bid = q.Depth.Buy[0].Price
+			}
+			if len(q.Depth.Sell) > 0 {
+				ask = q.Depth.Sell[0].Price
+			}
 			out = append(out, OptionQuote{
 				Symbol:     symbol,
 				Expiry:     expiry,
@@ -225,6 +238,8 @@ func (c *AngelClient) GetOptionChain(ctx context.Context, symbol, expiry string,
 				IV:         q.IV,
 				LTP:        q.LTP,
 				ChangeOI:   q.ChangeOI,
+				Bid:        bid,
+				Ask:        ask,
 				Token:      q.SymbolToken,
 			})
 		}
