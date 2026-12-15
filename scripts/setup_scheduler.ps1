@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 # LVHub Windows Task Scheduler setup
 # Mirrors LVTrade's scheduler pattern
 # Run this ONCE as Administrator
@@ -16,7 +16,7 @@ if (-not (Test-Path $exePath)) {
     exit 1
 }
 if (-not (Test-Path "$workDir\.env")) {
-    Write-Warning "No .env found at $workDir\.env — LVHub will fail at startup. Create it before next run."
+    Write-Warning "No .env found at $workDir\.env -- LVHub will fail at startup. Create it before next run."
 }
 
 # --- 2. Ensure log directory ---
@@ -24,9 +24,10 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 # --- 3. Define the action: start lvhub with output tee-d to log file ---
 # Hidden window so it doesn't pop up on your desktop
+$psCmd = "Set-Location '$workDir'; & '$exePath' serve *>&1 | Tee-Object -FilePath '$logFile' -Append"
 $action = New-ScheduledTaskAction `
     -Execute "powershell.exe" `
-    -Argument "-NoProfile -WindowStyle Hidden -Command `"& { Set-Location '$workDir'; & '$exePath' serve *>&1 | Tee-Object -FilePath '$logFile' -Append }`"" `
+    -Argument "-NoProfile -WindowStyle Hidden -Command `"$psCmd`"" `
     -WorkingDirectory $workDir
 
 # --- 4. Trigger: weekdays 9:00 AM IST ---
@@ -58,7 +59,7 @@ Register-ScheduledTask `
     -Trigger $trigger `
     -Settings $settings `
     -Principal $principal `
-    -Description "LVHub Go — research + paper trading; auto-starts weekdays 9 AM IST" `
+    -Description "LVHub Go -- research + paper trading; auto-starts weekdays 9 AM IST" `
     -Force | Out-Null
 
 # --- 8. Report ---
