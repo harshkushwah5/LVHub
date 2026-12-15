@@ -24,6 +24,9 @@ type RiskConfig struct {
 	DailyLossLimit  float64 `mapstructure:"daily_loss_limit"`
 }
 
+// RiskLimits aliases RiskConfig for RiskManagerV2.
+type RiskLimits = RiskConfig
+
 // Config aggregates secrets from .env/env and strategy/risk config from config.yaml.
 type Config struct {
 	DatabaseURL      string           `mapstructure:"database_url"`
