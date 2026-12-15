@@ -13,7 +13,10 @@ from zoneinfo import ZoneInfo
 import pyotp
 
 from src.config import _parse_dotenv
+from src.core.circuit_breaker import get_circuit_registry
 from src.core.logging import get_logger
+from src.core.retry import retry_async_call
+from src.core.validators import DataValidationError, validate_candle
 from src.data_ingestion.storage import save_market_data
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -121,6 +124,15 @@ class AngelOneFetcher:
             )
         return candles
 
+    @staticmethod
+    def _is_valid_candle(candle: dict[str, Any]) -> bool:
+        try:
+            validate_candle(candle)
+            return True
+        except DataValidationError as exc:
+            logger.warning("Dropping invalid candle (%s): %s", candle.get("timestamp"), exc)
+            return False
+
     async def fetch_symbol_candles(
         self,
         symbol: str,
@@ -147,14 +159,27 @@ class AngelOneFetcher:
         }
 
         await self._throttle()
-        client = await asyncio.to_thread(self._connect_and_login)
-        raw_resp = await asyncio.to_thread(client.getCandleData, params)
+        breaker = get_circuit_registry().get("angel")
+
+        async def _fetch_once() -> Any:
+            client = await asyncio.to_thread(self._connect_and_login)
+            return await asyncio.to_thread(client.getCandleData, params)
+
+        raw_resp = await breaker.call_async(
+            lambda: retry_async_call(
+                _fetch_once,
+                max_attempts=3,
+                backoff=1.0,
+                exceptions=(RuntimeError, OSError, TimeoutError),
+                sleep_fn=self._sleep_fn,
+            )
+        )
 
         if not isinstance(raw_resp, dict) or not raw_resp.get("status", True):
             msg = raw_resp.get("message") if isinstance(raw_resp, dict) else "unknown error"
             raise RuntimeError(f"Angel One getCandleData failed for {sym_key}: {msg}")
 
-        candles = self._normalize_candles(raw_resp)
+        candles = [c for c in self._normalize_candles(raw_resp) if self._is_valid_candle(c)]
         if not candles:
             logger.warning(
                 "No candles returned for %s on %s (market closed or missing data).", sym_key, date_str

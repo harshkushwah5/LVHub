@@ -12,7 +12,9 @@ from urllib.parse import urlparse
 
 import httpx
 
+from src.core.circuit_breaker import get_circuit_registry
 from src.core.logging import get_logger
+from src.core.retry import retry_async_call
 from src.data_ingestion.storage import save_news_data
 from src.schemas.contracts import NewsItem
 
@@ -111,13 +113,24 @@ class TavilyNewsClient:
             "include_answer": False,
         }
 
-        async with httpx.AsyncClient(
-            timeout=self.timeout_seconds,
-            transport=self._transport,
-        ) as client:
-            response = await client.post(f"{self.base_url}/search", json=payload)
-            response.raise_for_status()
-            data = response.json()
+        async def _post_search() -> dict[str, Any]:
+            async with httpx.AsyncClient(
+                timeout=self.timeout_seconds,
+                transport=self._transport,
+            ) as client:
+                response = await client.post(f"{self.base_url}/search", json=payload)
+                response.raise_for_status()
+                return response.json()
+
+        breaker = get_circuit_registry().get("tavily")
+        data = await breaker.call_async(
+            lambda: retry_async_call(
+                _post_search,
+                max_attempts=3,
+                backoff=1.0,
+                exceptions=(httpx.HTTPError, TimeoutError),
+            )
+        )
         self.calls_made += 1
 
         items: list[NewsItem] = []
@@ -246,13 +259,25 @@ class TavilyNewsClient:
             "search_depth": "basic",
             "include_answer": False,
         }
-        async with httpx.AsyncClient(
-            timeout=self.timeout_seconds,
-            transport=self._transport,
-        ) as client:
-            response = await client.post(f"{self.base_url}/search", json=payload)
-            response.raise_for_status()
-            data = response.json()
+
+        async def _post_search() -> dict[str, Any]:
+            async with httpx.AsyncClient(
+                timeout=self.timeout_seconds,
+                transport=self._transport,
+            ) as client:
+                response = await client.post(f"{self.base_url}/search", json=payload)
+                response.raise_for_status()
+                return response.json()
+
+        breaker = get_circuit_registry().get("tavily")
+        data = await breaker.call_async(
+            lambda: retry_async_call(
+                _post_search,
+                max_attempts=3,
+                backoff=1.0,
+                exceptions=(httpx.HTTPError, TimeoutError),
+            )
+        )
         self.calls_made += 1
 
         articles: list[dict[str, Any]] = []

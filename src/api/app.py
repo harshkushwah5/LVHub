@@ -22,6 +22,7 @@ from src.analytics.strategy_tester import run_strategy_backtest
 from src.analytics.trade_miner import mine_trade_history
 from src.analytics.trend_analyzer import analyze_trend
 from src.config import Settings, get_settings
+from src.core.circuit_breaker import get_circuit_registry
 from src.core.shared_core import SharedResearchCore
 from src.data_ingestion.tavily_news import TavilyNewsClient, TavilyNotConfiguredError
 from src.feedback.ingester import FeedbackIngester
@@ -498,6 +499,10 @@ def create_app(
             "last_run_at": last_run_at,
             "agents": [c.model_dump(mode="json") for c in snap.components],
         }
+
+    @application.get("/api/health/circuits")
+    async def api_health_circuits() -> dict[str, object]:
+        return {"circuits": get_circuit_registry().all_statuses()}
 
     @application.get("/api/status")
     async def api_status() -> dict[str, object]:

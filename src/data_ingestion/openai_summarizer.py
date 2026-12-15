@@ -7,6 +7,8 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
+from src.core.circuit_breaker import get_circuit_registry
+from src.core.retry import retry_async_call
 from src.schemas.contracts import NewsItem
 
 
@@ -55,14 +57,26 @@ class OpenAISummarizer:
         if self.calls_made >= self.max_calls_per_run:
             raise OpenAIRateLimitError(f"OpenAI rate limit reached ({self.max_calls_per_run} calls per run)")
         client = self._get_client()
-        response = await client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            max_tokens=max_tokens,
-            temperature=0.2,
+        breaker = get_circuit_registry().get("openai")
+
+        async def _call_openai() -> Any:
+            return await client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                max_tokens=max_tokens,
+                temperature=0.2,
+            )
+
+        response = await breaker.call_async(
+            lambda: retry_async_call(
+                _call_openai,
+                max_attempts=3,
+                backoff=1.0,
+                exceptions=(Exception,),
+            )
         )
         self.calls_made += 1
         usage = getattr(response, "usage", None)

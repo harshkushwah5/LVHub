@@ -68,7 +68,11 @@ class TelegramBotClient:
         if len(self._sent_timestamps) >= self.max_messages_per_minute:
             wait_for = 60.0 - (now - self._sent_timestamps[0])
             if wait_for > 0:
-                logger.info("Telegram rate limit reached (%d/min); sleeping %.2fs", self.max_messages_per_minute, wait_for)
+                logger.info(
+                    "Telegram rate limit reached (%d/min); sleeping %.2fs",
+                    self.max_messages_per_minute,
+                    wait_for,
+                )
                 await self._sleep_fn(wait_for)
             now = self._clock_fn()
             while self._sent_timestamps and (now - self._sent_timestamps[0]) >= 60.0:
@@ -95,13 +99,20 @@ class TelegramBotClient:
                 raise
             except RetryAfter as exc:
                 delay = float(getattr(exc, "retry_after", self.base_backoff_seconds * (2**attempt)))
-                logger.warning("Telegram RetryAfter (attempt %d/%d): waiting %.2fs", attempt + 1, self.max_retries + 1, delay)
+                logger.warning(
+                    "Telegram RetryAfter (attempt %d/%d): waiting %.2fs",
+                    attempt + 1,
+                    self.max_retries + 1,
+                    delay,
+                )
                 if attempt >= self.max_retries:
                     raise
                 await self._sleep_fn(delay)
             except (NetworkError, TimedOut, TelegramError) as exc:
                 delay = self.base_backoff_seconds * (2**attempt)
-                logger.warning("Telegram network/API error (attempt %d/%d): %s", attempt + 1, self.max_retries + 1, exc)
+                logger.warning(
+                    "Telegram network/API error (attempt %d/%d): %s", attempt + 1, self.max_retries + 1, exc
+                )
                 if attempt >= self.max_retries:
                     raise
                 await self._sleep_fn(delay)
