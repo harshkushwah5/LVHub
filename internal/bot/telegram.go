@@ -16,6 +16,7 @@ import (
 
 	"github.com/harshkushwah5/LVHub/internal/audit"
 	"github.com/harshkushwah5/LVHub/internal/clients"
+	"github.com/harshkushwah5/LVHub/internal/composer"
 	"github.com/harshkushwah5/LVHub/internal/greeks"
 	"github.com/harshkushwah5/LVHub/internal/learning"
 	"github.com/harshkushwah5/LVHub/internal/paper"
@@ -41,6 +42,9 @@ type Bot struct {
 	adminChatIDs   map[int64]bool
 	audit          *audit.Logger
 	paperTrader    *paper.Trader
+	composer       *composer.Composer
+	promoter       *composer.Promoter
+	autoPromoter   *composer.AutoPromoter
 	mu             sync.Mutex
 	challenges     map[int64]killswitchChallenge
 }
@@ -87,6 +91,17 @@ func (b *Bot) AttachAudit(al *audit.Logger) {
 // AttachPaper attaches the internal paper Trader to the bot.
 func (b *Bot) AttachPaper(t *paper.Trader) {
 	b.paperTrader = t
+}
+
+// AttachComposer attaches the Strategy Composer and Promoter to the bot.
+func (b *Bot) AttachComposer(c *composer.Composer, p *composer.Promoter) {
+	b.composer = c
+	b.promoter = p
+}
+
+// AttachComposerAuto attaches AutoPromoter for /confirm_promote.
+func (b *Bot) AttachComposerAuto(ap *composer.AutoPromoter) {
+	b.autoPromoter = ap
 }
 
 // SetBacktestRunner attaches a callback for /backtest <strategy>.
@@ -153,8 +168,10 @@ func isDestructiveTelegramCmd(text string) bool {
 	}
 	cmd := strings.ToLower(strings.TrimPrefix(parts[0], "/"))
 	switch cmd {
-	case "stop", "paper_close":
+	case "stop", "paper_close", "retire", "promote", "confirm_promote":
 		return true
+	case "composer":
+		return len(parts) >= 2 && !strings.EqualFold(parts[1], "status")
 	case "killswitch":
 		return len(parts) >= 2 && (strings.EqualFold(parts[1], "reset") || strings.EqualFold(parts[1], "confirm"))
 	case "watch":
@@ -624,6 +641,248 @@ func (b *Bot) HandleCommandForChat(ctx context.Context, chatID int64, text strin
 			return "Failed closing paper position: " + err.Error()
 		}
 		return fmt.Sprintf("Closed paper position #%d", id)
+
+	case "strategies":
+		if b.store == nil {
+			return "Strategies unavailable"
+		}
+		strats, err := b.store.GetActiveStrategies(ctx)
+		if err != nil || len(strats) == 0 {
+			return "No active generated strategies."
+		}
+		var sb strings.Builder
+		sb.WriteString("Active Strategies:\n")
+		for _, s := range strats {
+			sb.WriteString(fmt.Sprintf("- #%d %s [%s] (%s)\n", s.ID, s.Name, s.Status, s.CreatedBy))
+		}
+		return sb.String()
+
+	case "strategy":
+		if b.store == nil || len(parts) < 2 {
+			return "Usage: /strategy <id>"
+		}
+		id, err := strconv.Atoi(parts[1])
+		if err != nil || id <= 0 {
+			return "Invalid strategy ID"
+		}
+		s, err := b.store.GetStrategyByID(ctx, id)
+		if err != nil || s == nil {
+			return fmt.Sprintf("Strategy #%d not found.", id)
+		}
+		return fmt.Sprintf("Strategy #%d %s [%s]: %s\nSpec: %s", s.ID, s.Name, s.Status, s.Description, string(s.Spec))
+
+	case "leaderboard":
+		if b.store == nil {
+			return "Leaderboard unavailable"
+		}
+		days := 30
+		if len(parts) >= 2 {
+			if d, err := strconv.Atoi(parts[1]); err == nil && d > 0 {
+				days = d
+			}
+		}
+		board, err := b.store.GetStrategyLeaderboard(ctx, time.Now().UTC().AddDate(0, 0, -days), 1)
+		if err != nil || len(board) == 0 {
+			return fmt.Sprintf("No strategy leaderboard data in last %dd.", days)
+		}
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("Strategy Leaderboard (%dd):\n", days))
+		for i, p := range board {
+			if i >= 10 {
+				break
+			}
+			sb.WriteString(fmt.Sprintf("%d. %s [%s]: trades=%d win=%.1f%% edge=%+.1f%% PnL=₹%.2f\n",
+				i+1, p.StrategyName, p.Status, p.PaperTrades, p.WinRate*100, p.BaselineDelta*100, p.TotalPnL))
+		}
+		return sb.String()
+
+	case "retire":
+		if b.store == nil || len(parts) < 3 {
+			return "Usage: /retire <id> <reason>"
+		}
+		id, err := strconv.Atoi(parts[1])
+		if err != nil || id <= 0 {
+			return "Invalid strategy ID"
+		}
+		reason := strings.Join(parts[2:], " ")
+		if err := b.store.UpdateStrategyStatus(ctx, id, "retired", reason); err != nil {
+			return "Failed retiring strategy: " + err.Error()
+		}
+		if b.audit != nil {
+			b.audit.Record(ctx, "composer_retire", fmt.Sprintf("telegram:%d", chatID), strconv.Itoa(id), map[string]interface{}{"reason": reason}, "ok")
+		}
+		return fmt.Sprintf("Retired strategy #%d: %s", id, reason)
+
+	case "promote":
+		if b.promoter == nil || len(parts) < 2 {
+			return "Usage: /promote <id>"
+		}
+		id, err := strconv.Atoi(parts[1])
+		if err != nil || id <= 0 {
+			return "Invalid strategy ID"
+		}
+		if err := b.promoter.PromoteToLive(ctx, id); err != nil {
+			return "Promote failed: " + err.Error()
+		}
+		if b.audit != nil {
+			b.audit.Record(ctx, "composer_promote", fmt.Sprintf("telegram:%d", chatID), strconv.Itoa(id), nil, "ok")
+		}
+		return fmt.Sprintf("Promoted strategy #%d to live.", id)
+
+	case "composer":
+		if b.store == nil {
+			return "Composer unavailable"
+		}
+		sub := "status"
+		if len(parts) >= 2 {
+			sub = strings.ToLower(parts[1])
+		}
+		switch sub {
+		case "pause":
+			reason := "paused via telegram"
+			if len(parts) >= 3 {
+				reason = strings.Join(parts[2:], " ")
+			}
+			ctrls, _ := b.store.GetControls(ctx)
+			autoProm := ctrls != nil && ctrls.AutoPromotionEnabled
+			_ = b.store.UpdateControls(ctx, false, autoProm, reason, fmt.Sprintf("telegram:%d", chatID))
+			return "Composer auto-generation paused: " + reason
+		case "resume":
+			ctrls, _ := b.store.GetControls(ctx)
+			autoProm := ctrls != nil && ctrls.AutoPromotionEnabled
+			_ = b.store.UpdateControls(ctx, true, autoProm, "", fmt.Sprintf("telegram:%d", chatID))
+			return "Composer auto-generation resumed."
+		case "enable_auto_promote":
+			ctrls, _ := b.store.GetControls(ctx)
+			autoGen := ctrls == nil || ctrls.AutoGenerationEnabled
+			_ = b.store.UpdateControls(ctx, autoGen, true, "", fmt.Sprintf("telegram:%d", chatID))
+			return "Composer auto-promotion ENABLED (requires Telegram confirmation per candidate)."
+		case "disable_auto_promote":
+			ctrls, _ := b.store.GetControls(ctx)
+			autoGen := ctrls == nil || ctrls.AutoGenerationEnabled
+			_ = b.store.UpdateControls(ctx, autoGen, false, "", fmt.Sprintf("telegram:%d", chatID))
+			return "Composer auto-promotion DISABLED."
+		default:
+			ctrls, _ := b.store.GetControls(ctx)
+			weekCreated, _ := b.store.CountGenerationsInRange(ctx, time.Now().UTC().AddDate(0, 0, -7), time.Now().UTC())
+			if ctrls == nil {
+				return fmt.Sprintf("Composer: weekly_created=%d/20", weekCreated)
+			}
+			return fmt.Sprintf("Composer: auto_gen=%v, auto_promote=%v, weekly_created=%d/20",
+				ctrls.AutoGenerationEnabled, ctrls.AutoPromotionEnabled, weekCreated)
+		}
+
+	case "confirm_promote":
+		if b.autoPromoter == nil || len(parts) < 3 {
+			return "Usage: /confirm_promote <id> <code>"
+		}
+		id, err := strconv.Atoi(parts[1])
+		if err != nil || id <= 0 {
+			return "Invalid strategy ID"
+		}
+		if err := b.autoPromoter.ConfirmPromote(ctx, id, parts[2], fmt.Sprintf("telegram:%d", chatID)); err != nil {
+			return "Confirmation failed: " + err.Error()
+		}
+		return fmt.Sprintf("Strategy #%d auto-promotion confirmed and set to LIVE.", id)
+
+	case "lineage":
+		if b.store == nil || len(parts) < 2 {
+			return "Usage: /lineage <id>"
+		}
+		id, err := strconv.Atoi(parts[1])
+		if err != nil || id <= 0 {
+			return "Invalid strategy ID"
+		}
+		all, err := b.store.ListStrategies(ctx, "all")
+		if err != nil {
+			return "Failed loading lineage: " + err.Error()
+		}
+		var children []string
+		var parentInfo string
+		for _, s := range all {
+			if s.ID == id && s.ParentID != nil {
+				parentInfo = fmt.Sprintf("parent=#%d", *s.ParentID)
+			}
+			if s.ParentID != nil && *s.ParentID == id {
+				children = append(children, fmt.Sprintf("#%d(%s)", s.ID, s.Name))
+			}
+		}
+		if parentInfo == "" {
+			parentInfo = "root"
+		}
+		return fmt.Sprintf("Lineage #%d: %s | children=%v", id, parentInfo, children)
+
+	case "attribution":
+		if b.store == nil {
+			return "Attribution unavailable"
+		}
+		period := "today"
+		if len(parts) >= 2 {
+			period = strings.ToLower(parts[1])
+		}
+		now := time.Now().UTC()
+		from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		if period == "week" {
+			from = now.AddDate(0, 0, -7)
+		} else if period == "month" {
+			from = now.AddDate(0, 0, -30)
+		}
+		rows, err := b.store.GetAttributionRange(ctx, from, now)
+		if err != nil || len(rows) == 0 {
+			return fmt.Sprintf("No strategy attribution data for %s.", period)
+		}
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("Attribution (%s):\n", period))
+		for _, r := range rows {
+			sb.WriteString(fmt.Sprintf("- %s: PnL=₹%.2f (%d trades, %d missed)\n",
+				r.StrategyName, r.ContributedPnL, r.ContributedTrades, r.FiredWithoutTrade))
+		}
+		return sb.String()
+
+	case "hot_primitives":
+		if b.store == nil {
+			return "Hot primitives unavailable"
+		}
+		days := 30
+		if len(parts) >= 2 {
+			if d, err := strconv.Atoi(parts[1]); err == nil && d > 0 {
+				days = d
+			}
+		}
+		board, _ := b.store.GetStrategyLeaderboard(ctx, time.Now().UTC().AddDate(0, 0, -days), 1)
+		counts := make(map[string]int)
+		for _, p := range board {
+			if p.WinRate < 0.50 {
+				continue
+			}
+			if st, err := b.store.GetStrategyByID(ctx, p.StrategyID); err == nil && st != nil {
+				for _, prim := range composer.Primitives {
+					if strings.Contains(string(st.Spec), prim.Name) {
+						counts[prim.Name]++
+					}
+				}
+			}
+		}
+		if len(counts) == 0 {
+			return fmt.Sprintf("No hot primitives in last %dd.", days)
+		}
+		return fmt.Sprintf("Hot primitives (%dd): %v", days, counts)
+
+	case "overfits":
+		if b.store == nil {
+			return "Overfit alerts unavailable"
+		}
+		alerts, err := b.store.GetOverfitAlerts(ctx, 10)
+		if err != nil || len(alerts) == 0 {
+			return "No overfitting alerts."
+		}
+		var sb strings.Builder
+		sb.WriteString("Recent Overfit Alerts:\n")
+		for _, a := range alerts {
+			sb.WriteString(fmt.Sprintf("- #%d: train=%.1f%% recent=%.1f%% div=%.1f%% (%s)\n",
+				a.StrategyID, a.TrainWinRate*100, a.RecentWinRate*100, a.DivergencePct*100, a.ActionTaken))
+		}
+		return sb.String()
 
 	default:
 		return "Commands: /status, /signals, /pnl, /options <symbol>, /options_signals, /options_trades, /options_perf <symbol> [days], /learn, /sectors, /breadth, /backtest <strategy>, /watch"

@@ -12,6 +12,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/agents"
 	"github.com/harshkushwah5/LVHub/internal/bridge"
 	"github.com/harshkushwah5/LVHub/internal/clients"
+	"github.com/harshkushwah5/LVHub/internal/composer"
 	"github.com/harshkushwah5/LVHub/internal/entry"
 	"github.com/harshkushwah5/LVHub/internal/eventbus"
 	"github.com/harshkushwah5/LVHub/internal/gate"
@@ -47,6 +48,9 @@ type ResearchManager struct {
 	mtf                  *timeframe.MTFAnalyzer
 	paperTrader          *paper.Trader
 	lvTradeBridgeEnabled bool
+	composer             *composer.Composer
+	stateBuilder         *composer.StateBuilder
+	costGuard            *composer.CostGuard
 }
 
 // AttachMTF attaches MTFAnalyzer so RunCycle includes multi-timeframe confluence in consensus.
@@ -57,6 +61,17 @@ func (m *ResearchManager) AttachMTF(mtf *timeframe.MTFAnalyzer) {
 // AttachPaperTrader attaches the internal paper Trader to ResearchManager.
 func (m *ResearchManager) AttachPaperTrader(t *paper.Trader) {
 	m.paperTrader = t
+}
+
+// AttachComposer attaches the Strategy Composer and MarketState builder to ResearchManager.
+func (m *ResearchManager) AttachComposer(c *composer.Composer, sb *composer.StateBuilder) {
+	m.composer = c
+	m.stateBuilder = sb
+}
+
+// AttachCostGuard attaches a CostGuard to wrap composer evaluations.
+func (m *ResearchManager) AttachCostGuard(cg *composer.CostGuard) {
+	m.costGuard = cg
 }
 
 // SetLVTradeBridgeEnabled toggles forwarding approved signals to external LVTrade.
@@ -179,6 +194,56 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 			"avg_confidence":    cons.AvgConfidence,
 			"agent_count":       len(reports),
 		}, cons.AvgConfidence)
+	}
+
+	if m.composer != nil && m.stateBuilder != nil {
+		if state, stErr := m.stateBuilder.BuildFor(ctx, "NIFTY"); stErr == nil {
+			var fired []composer.FiredSignal
+			if m.costGuard != nil {
+				fired, _ = m.costGuard.Wrap(ctx, func() ([]composer.FiredSignal, error) {
+					return m.composer.EvaluateAll(ctx, state)
+				})
+			} else {
+				fired, _ = m.composer.EvaluateAll(ctx, state)
+			}
+			for _, fs := range fired {
+				cons.Signals = append(cons.Signals, agents.Signal{
+					Type:      "composer:" + fs.Spec.Name,
+					Symbol:    state.Symbol,
+					Direction: fs.Result.Direction,
+					Strength:  fs.Result.Confidence,
+				})
+				if fs.Status == "paper" {
+					// Paper strategies only open paper positions, never bridge to LVTrade.
+					if m.paperTrader != nil {
+						optType := fs.Spec.Action.OptionType
+						if optType == "" {
+							if fs.Result.Direction == "bullish" {
+								optType = "CE"
+							} else {
+								optType = "PE"
+							}
+						}
+						slPct := fs.Spec.Risk.StopLossPct / 100.0
+						if slPct <= 0 {
+							slPct = 0.30
+						}
+						_, _ = m.paperTrader.OpenPosition(ctx, storage.OptionsSignal{
+							Symbol:     state.Symbol,
+							Direction:  optType,
+							Confidence: fs.Result.Confidence * 100,
+							Premium:    100.0,
+							LotSize:    75,
+							StopLoss:   100.0 * (1.0 - slPct),
+							Reason:     "composer:" + fs.Spec.Name,
+							Context:    map[string]interface{}{"strategy_id": fs.StrategyID, "strategy_name": fs.Spec.Name},
+						})
+					}
+				} else if fs.Status == "live" && fs.Result.Direction == cons.Direction {
+					cons.AgreeCount++
+				}
+			}
+		}
 	}
 
 	if cons.ConsensusReached && m.gate != nil {

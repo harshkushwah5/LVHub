@@ -29,6 +29,29 @@ type RiskConfig struct {
 // RiskLimits aliases RiskConfig for RiskManagerV2.
 type RiskLimits = RiskConfig
 
+// ComposerConfig configures the config-driven Strategy Composer.
+type ComposerConfig struct {
+	Enabled                       bool    `mapstructure:"enabled"`
+	MaxActiveStrategies           int     `mapstructure:"max_active_strategies"`
+	MinPaperTradesBeforePromotion int     `mapstructure:"min_paper_trades_before_promotion"`
+	MinEdgePctVsBaseline          float64 `mapstructure:"min_edge_pct_vs_baseline"`
+	PValueThreshold               float64 `mapstructure:"p_value_threshold"`
+	ReviewTimeIST                 string  `mapstructure:"review_time_ist"`
+}
+
+// ComposerAutomationConfig configures Day 5 genetic automation & safeguards.
+type ComposerAutomationConfig struct {
+	MaxChildrenPerWeek          int     `mapstructure:"max_children_per_week"`
+	MaxChildrenPerParentPerWeek int     `mapstructure:"max_children_per_parent_per_week"`
+	CrossoverProbability        float64 `mapstructure:"crossover_probability"`
+	SimilarityThreshold         float64 `mapstructure:"similarity_threshold"`
+	DivergenceThresholdPct      float64 `mapstructure:"divergence_threshold_pct"`
+	MinTradesForOverfitCheck    int     `mapstructure:"min_trades_for_check"`
+	MaxConsecutiveLosses        int     `mapstructure:"max_consecutive_losses"`
+	MaxCycleMs                  int64   `mapstructure:"max_cycle_ms"`
+	ThrottleDurationHours       int     `mapstructure:"throttle_duration_hours"`
+}
+
 // Config aggregates secrets from .env/env and strategy/risk config from config.yaml.
 type Config struct {
 	DatabaseURL      string           `mapstructure:"database_url"`
@@ -57,8 +80,10 @@ type Config struct {
 	TargetRiskMultiple     float64          `mapstructure:"target_risk_multiple"`
 	MaxConcurrentPositions int              `mapstructure:"max_concurrent_positions"`
 	LVTradeBridgeEnabled   bool             `mapstructure:"lvtrade_bridge_enabled"`
-	Strategies             []StrategyConfig `mapstructure:"strategies"`
-	Risk                   RiskConfig       `mapstructure:"risk"`
+	Strategies             []StrategyConfig         `mapstructure:"strategies"`
+	Risk                   RiskConfig               `mapstructure:"risk"`
+	Composer               ComposerConfig           `mapstructure:"composer"`
+	ComposerAutomation     ComposerAutomationConfig `mapstructure:"-"`
 }
 
 // Load reads .env (via Viper) and config.yaml, applying environment overrides.
@@ -75,6 +100,21 @@ func Load(configPaths ...string) (*Config, error) {
 	v.SetDefault("paper_trading.target_risk_multiple", 2.0)
 	v.SetDefault("paper_trading.max_concurrent_positions", 3)
 	v.SetDefault("lvtrade_bridge_enabled", false)
+	v.SetDefault("composer.enabled", true)
+	v.SetDefault("composer.max_active_strategies", 10)
+	v.SetDefault("composer.min_paper_trades_before_promotion", 50)
+	v.SetDefault("composer.min_edge_pct_vs_baseline", 5.0)
+	v.SetDefault("composer.p_value_threshold", 0.05)
+	v.SetDefault("composer.review_time_ist", "16:05")
+	v.SetDefault("composer_automation.genetic.max_children_per_week", 20)
+	v.SetDefault("composer_automation.genetic.max_children_per_parent_per_week", 3)
+	v.SetDefault("composer_automation.genetic.crossover_probability", 0.70)
+	v.SetDefault("composer_automation.genetic.similarity_threshold", 0.80)
+	v.SetDefault("composer_automation.overfitting.divergence_threshold_pct", 20.0)
+	v.SetDefault("composer_automation.overfitting.min_trades_for_check", 60)
+	v.SetDefault("composer_automation.rollback.max_consecutive_losses", 3)
+	v.SetDefault("composer_automation.cost_guard.max_cycle_ms", 5000)
+	v.SetDefault("composer_automation.cost_guard.throttle_duration_hours", 1)
 	v.SetDefault("risk.max_capital", 15000.0)
 	v.SetDefault("risk.max_per_position", 6500.0)
 	v.SetDefault("risk.max_positions", 3)
@@ -116,6 +156,7 @@ func Load(configPaths ...string) (*Config, error) {
 		"LVHUB_ADMIN_EMAILS", "LVHUB_SERVICE_API_KEY",
 		"TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ADMIN_CHAT_IDS",
 		"LVTRADE_BRIDGE_ENABLED",
+		"COMPOSER_ENABLED", "COMPOSER_MAX_ACTIVE", "COMPOSER_MIN_SAMPLES", "COMPOSER_MIN_EDGE_PCT",
 	} {
 		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
 			v.Set(strings.ToLower(key), val)
@@ -143,6 +184,29 @@ func Load(configPaths ...string) (*Config, error) {
 	}
 	if cfg.MaxConcurrentPositions == 0 {
 		cfg.MaxConcurrentPositions = v.GetInt("paper_trading.max_concurrent_positions")
+	}
+	if v.IsSet("composer_enabled") {
+		cfg.Composer.Enabled = v.GetBool("composer_enabled")
+	}
+	if v.IsSet("composer_max_active") {
+		cfg.Composer.MaxActiveStrategies = v.GetInt("composer_max_active")
+	}
+	if v.IsSet("composer_min_samples") {
+		cfg.Composer.MinPaperTradesBeforePromotion = v.GetInt("composer_min_samples")
+	}
+	if v.IsSet("composer_min_edge_pct") {
+		cfg.Composer.MinEdgePctVsBaseline = v.GetFloat64("composer_min_edge_pct")
+	}
+	cfg.ComposerAutomation = ComposerAutomationConfig{
+		MaxChildrenPerWeek:          v.GetInt("composer_automation.genetic.max_children_per_week"),
+		MaxChildrenPerParentPerWeek: v.GetInt("composer_automation.genetic.max_children_per_parent_per_week"),
+		CrossoverProbability:        v.GetFloat64("composer_automation.genetic.crossover_probability"),
+		SimilarityThreshold:         v.GetFloat64("composer_automation.genetic.similarity_threshold"),
+		DivergenceThresholdPct:      v.GetFloat64("composer_automation.overfitting.divergence_threshold_pct"),
+		MinTradesForOverfitCheck:    v.GetInt("composer_automation.overfitting.min_trades_for_check"),
+		MaxConsecutiveLosses:        v.GetInt("composer_automation.rollback.max_consecutive_losses"),
+		MaxCycleMs:                  v.GetInt64("composer_automation.cost_guard.max_cycle_ms"),
+		ThrottleDurationHours:       v.GetInt("composer_automation.cost_guard.throttle_duration_hours"),
 	}
 	if len(cfg.Strategies) == 0 {
 		cfg.Strategies = []StrategyConfig{
