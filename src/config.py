@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 def _parse_dotenv(dotenv_path: Path) -> dict[str, str]:
@@ -92,7 +92,24 @@ class Settings(BaseModel):
     lvhub_db_path: Path = Field(default=Path("data/lvhub_research.db"))
     database_url: str = Field(default="")
     lvtrade_db_path: Path = Field(default=Path("D:/harsh/Trade tool/data/trades.db"))
+    lvtrade_env_path: Path = Field(default=Path("D:/harsh/Trade tool/.env"))
     lvtrade_reports_dir: Path = Field(default=Path("D:/harsh/Trade tool/reports"))
+
+    market_symbols: list[str] = Field(
+        default_factory=lambda: ["NIFTY", "BANKNIFTY", "FINNIFTY", "IT", "PHARMA"]
+    )
+    news_queries: list[str] = Field(
+        default_factory=lambda: ["NSE market today", "NIFTY outlook", "Indian stock market"]
+    )
+    pipeline_schedule_hour: int = Field(default=16, ge=0, le=23)
+    pipeline_schedule_minute: int = Field(default=0, ge=0, le=59)
+
+    @field_validator("market_symbols", "news_queries", mode="before")
+    @classmethod
+    def _split_csv_list(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
 
     queue_backend: str = Field(default="memory")
     queue_serializer: str = Field(default="json")

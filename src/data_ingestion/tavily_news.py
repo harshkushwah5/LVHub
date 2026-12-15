@@ -12,7 +12,17 @@ from urllib.parse import urlparse
 
 import httpx
 
+from src.core.logging import get_logger
+from src.data_ingestion.storage import save_news_data
 from src.schemas.contracts import NewsItem
+
+logger = get_logger("lvhub.tavily")
+
+DEFAULT_NSE_QUERIES = [
+    "NSE market today",
+    "NIFTY outlook",
+    "Indian stock market",
+]
 
 
 class TavilyNotConfiguredError(RuntimeError):
@@ -215,3 +225,139 @@ class TavilyNewsClient:
         }
         cache_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return all_items, cache_path, False
+
+    async def _search_raw(
+        self,
+        query: str,
+        max_results: int = 10,
+        topic: str = "news",
+        days: int = 3,
+    ) -> list[dict[str, Any]]:
+        """Execute a raw Tavily search returning normalized dicts with URLs."""
+        if not self.api_key:
+            raise TavilyNotConfiguredError("TAVILY_API_KEY is not configured")
+        if self.calls_made >= self.max_calls_per_run:
+            raise TavilyRateLimitError(
+                f"Tavily rate limit reached ({self.max_calls_per_run} calls per run)"
+            )
+
+        payload = {
+            "api_key": self.api_key,
+            "query": query,
+            "topic": topic,
+            "days": days,
+            "max_results": max_results,
+            "search_depth": "basic",
+            "include_answer": False,
+        }
+        async with httpx.AsyncClient(
+            timeout=self.timeout_seconds,
+            transport=self._transport,
+        ) as client:
+            response = await client.post(f"{self.base_url}/search", json=payload)
+            response.raise_for_status()
+            data = response.json()
+        self.calls_made += 1
+
+        articles: list[dict[str, Any]] = []
+        for entry in data.get("results", []):
+            url = str(entry.get("url") or "").strip()
+            title = str(entry.get("title") or "").strip()
+            content = str(entry.get("content") or "").strip()
+            if not title and not content:
+                continue
+            articles.append(
+                {
+                    "url": url,
+                    "source": self._extract_source(url),
+                    "title": title or content[:120],
+                    "summary": content,
+                    "published_date": entry.get("published_date") or datetime.now(UTC).isoformat(),
+                    "score": float(entry.get("score") or 0.6),
+                    "query": query,
+                }
+            )
+        return articles
+
+    @staticmethod
+    def _deduplicate_by_url(articles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        seen_urls: set[str] = set()
+        seen_titles: set[str] = set()
+        deduped: list[dict[str, Any]] = []
+        for art in articles:
+            norm_url = str(art.get("url") or "").strip().rstrip("/").lower()
+            norm_title = str(art.get("title") or "").strip().lower()
+            if norm_url and norm_url in seen_urls:
+                continue
+            if not norm_url and norm_title in seen_titles:
+                continue
+            if norm_url:
+                seen_urls.add(norm_url)
+            if norm_title:
+                seen_titles.add(norm_title)
+            deduped.append(art)
+        return deduped
+
+    async def fetch_nse_news(
+        self,
+        query: str | list[str] | None = None,
+        max_results: int = 10,
+        save_dir: str | Path | None = Path("data/raw/news"),
+        target_date: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch NSE-specific market news, deduplicate by URL, and save to data/raw/news/{date}/."""
+        queries = (
+            [query]
+            if isinstance(query, str)
+            else (list(query) if query else list(DEFAULT_NSE_QUERIES))
+        )
+        date_str = target_date or datetime.now(UTC).date().isoformat()
+        collected: list[dict[str, Any]] = []
+
+        for q in queries:
+            try:
+                rows = await self._search_raw(query=q, max_results=max_results)
+                collected.extend(rows)
+            except (TavilyNotConfiguredError, TavilyRateLimitError):
+                raise
+            except Exception as exc:
+                logger.warning("Tavily NSE query '%s' failed gracefully: %s", q, exc)
+
+        deduped = self._deduplicate_by_url(collected)[:max_results]
+        if save_dir is not None and deduped:
+            save_news_data(
+                target_date=date_str,
+                articles=deduped,
+                base_dir=save_dir,
+                filename="articles.json",
+            )
+        return deduped
+
+    async def fetch_stock_news(
+        self,
+        symbol: str,
+        max_results: int = 5,
+        save_dir: str | Path | None = Path("data/raw/news"),
+        target_date: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch stock-specific NSE news, deduplicate by URL, and optionally archive."""
+        sym = symbol.upper().strip()
+        date_str = target_date or datetime.now(UTC).date().isoformat()
+        query = f"{sym} NSE India stock news"
+        try:
+            rows = await self._search_raw(query=query, max_results=max_results)
+        except (TavilyNotConfiguredError, TavilyRateLimitError):
+            raise
+        except Exception as exc:
+            logger.warning("Tavily stock query '%s' failed gracefully: %s", query, exc)
+            return []
+
+        deduped = self._deduplicate_by_url(rows)[:max_results]
+        if save_dir is not None and deduped:
+            save_news_data(
+                target_date=date_str,
+                articles=deduped,
+                base_dir=save_dir,
+                filename=f"{sym.lower()}_news.json",
+            )
+        return deduped
