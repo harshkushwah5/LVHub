@@ -11,6 +11,7 @@ ENV TZ=Asia/Kolkata
 WORKDIR /app
 COPY --from=builder /app/lvhub /usr/local/bin/lvhub
 COPY --from=builder /app/internal/storage/migrations /app/internal/storage/migrations
+COPY --from=builder /app/internal/api/static /app/internal/api/static
 COPY --from=builder /app/config.yaml /app/config.yaml
 EXPOSE 8080
 CMD ["lvhub", "serve"]

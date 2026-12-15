@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LVHub Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">LVHub</div>
+    <div class="clock" id="clock">—</div>
+    <div class="status" id="system-status">
+      <span id="status-dot" class="dot"></span>
+      <span id="status-text">connecting…</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- Row 1: summary cards -->
+    <section class="cards">
+      <div class="card" id="card-pnl">
+        <h3>TODAY</h3>
+        <div class="big" id="pnl-value">—</div>
+        <div class="small" id="pnl-detail">—</div>
+      </div>
+      <div class="card" id="card-market">
+        <h3>MARKET</h3>
+        <div id="market-nifty">NIFTY —</div>
+        <div id="market-banknifty">BANKNIFTY —</div>
+        <div id="market-vix">VIX — · —</div>
+      </div>
+      <div class="card" id="card-composer">
+        <h3>COMPOSER</h3>
+        <div id="composer-paper">— paper</div>
+        <div id="composer-live">— live</div>
+        <div id="composer-retired">— retired</div>
+      </div>
+      <div class="card" id="card-risk">
+        <h3>RISK</h3>
+        <div id="risk-killswitch">Kill: —</div>
+        <div id="risk-drawdown">DD: —</div>
+        <div id="risk-budget">Budget: —</div>
+      </div>
+    </section>
+
+    <!-- Row 2: open positions -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Open Paper Positions</h2>
+        <span id="pos-count" class="badge">0</span>
+      </div>
+      <table id="positions-table" class="data-table">
+        <thead>
+          <tr>
+            <th>#</th><th>Sym</th><th>Strike</th><th>Type</th>
+            <th>Entry</th><th>Current</th><th>P&amp;L</th><th>Age</th>
+          </tr>
+        </thead>
+        <tbody id="positions-body">
+          <tr><td colspan="8" class="empty">No open positions</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Row 3: signals + leaderboard side by side -->
+    <section class="two-col">
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Live Signals</h2>
+          <span id="sse-indicator" class="dot"></span>
+        </div>
+        <ul id="signals-feed" class="feed"></ul>
+      </div>
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Leaderboard (30d)</h2>
+        </div>
+        <table class="data-table">
+          <thead>
+            <tr><th>#</th><th>Strategy</th><th>Trades</th><th>WR</th><th>Edge</th></tr>
+          </thead>
+          <tbody id="leaderboard-body">
+            <tr><td colspan="5" class="empty">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Row 4: audit log -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Recent Audit</h2>
+      </div>
+      <ul id="audit-feed" class="feed"></ul>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

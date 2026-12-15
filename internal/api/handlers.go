@@ -1450,3 +1450,47 @@ func (h *Handlers) GetLVTradeImports(c *fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{"count": len(rows), "imports": rows})
 }
+
+// GetRealtimeQuotes handles GET /api/realtime/quotes for the dashboard Market card.
+func (h *Handlers) GetRealtimeQuotes(c *fiber.Ctx) error {
+	nifty := fiber.Map{"ltp": 0.0, "change_pct": 0.0}
+	banknifty := fiber.Map{"ltp": 0.0, "change_pct": 0.0}
+	vix := fiber.Map{"value": 0.0, "regime": "—"}
+
+	if h.store != nil {
+		if ticks, err := h.store.GetRecentTicks(c.Context(), "Nifty 50", 1); err == nil && len(ticks) > 0 {
+			nifty["ltp"] = ticks[0].LTP
+		} else if ticks, err := h.store.GetRecentTicks(c.Context(), "NIFTY", 1); err == nil && len(ticks) > 0 {
+			nifty["ltp"] = ticks[0].LTP
+		}
+		if ticks, err := h.store.GetRecentTicks(c.Context(), "Nifty Bank", 1); err == nil && len(ticks) > 0 {
+			banknifty["ltp"] = ticks[0].LTP
+		} else if ticks, err := h.store.GetRecentTicks(c.Context(), "BANKNIFTY", 1); err == nil && len(ticks) > 0 {
+			banknifty["ltp"] = ticks[0].LTP
+		}
+		if reps, err := h.store.GetLatestReports(c.Context(), 10); err == nil {
+			for _, r := range reps {
+				if r.AgentName == "market_trend" {
+					if vv, ok := r.Data["vix"]; ok {
+						vix["value"] = vv
+					}
+					if vr, ok := r.Data["vix_regime"]; ok {
+						vix["regime"] = vr
+					}
+					break
+				}
+			}
+		}
+	}
+	if h.vix != nil {
+		if reg := h.vix.GetRegime(); reg != "" {
+			vix["regime"] = reg
+		}
+	}
+
+	return c.JSON(fiber.Map{
+		"nifty":     nifty,
+		"banknifty": banknifty,
+		"vix":       vix,
+	})
+}
