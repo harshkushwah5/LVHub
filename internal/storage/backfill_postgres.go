@@ -353,3 +353,98 @@ func (s *Store) InsertHistoricalSectorEOD(ctx context.Context, date time.Time, s
 		date.Format("2006-01-02"), sectorName, rec.Open, rec.High, rec.Low, rec.Close, rec.ChangePct, rec.Volume)
 	return err
 }
+
+// BulkInsertHistoricalCandlesWithSource inserts candles tagged with source ("lvtrade" / "lvtrade_shadow" / "angel").
+func (s *Store) BulkInsertHistoricalCandlesWithSource(ctx context.Context, candles []HistoricalCandle, source string) (int, error) {
+	if len(candles) == 0 {
+		return 0, nil
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	_, err = tx.Exec(ctx, `CREATE TEMP TABLE _staging_candles (
+		symbol VARCHAR(20), timeframe VARCHAR(20), bar_time TIMESTAMPTZ,
+		open REAL, high REAL, low REAL, close REAL, volume BIGINT, source VARCHAR(30)
+	) ON COMMIT DROP`)
+	if err != nil {
+		return 0, err
+	}
+
+	rows := make([][]any, len(candles))
+	for i, c := range candles {
+		rows[i] = []any{c.Symbol, c.Timeframe, c.BarTime, c.Open, c.High, c.Low, c.Close, c.Volume, source}
+	}
+	_, err = tx.CopyFrom(ctx, pgx.Identifier{"_staging_candles"},
+		[]string{"symbol", "timeframe", "bar_time", "open", "high", "low", "close", "volume", "source"},
+		pgx.CopyFromRows(rows),
+	)
+	if err != nil {
+		return 0, err
+	}
+
+	res, err := tx.Exec(ctx, `
+		INSERT INTO historical_candles (symbol, timeframe, bar_time, open, high, low, close, volume, source)
+		SELECT symbol, timeframe, bar_time, open, high, low, close, volume, source FROM _staging_candles
+		ON CONFLICT (symbol, timeframe, bar_time) DO NOTHING
+	`)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return int(res.RowsAffected()), nil
+}
+
+// UpsertFIIDII inserts or updates an FII/DII daily flow row.
+func (s *Store) UpsertFIIDII(ctx context.Context, date time.Time, category string, buy, sell, net float64, fetchedAt *time.Time) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		INSERT INTO historical_fii_dii (trade_date, category, buy_value, sell_value, net_value, fetched_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (trade_date, category) DO UPDATE SET
+			buy_value = EXCLUDED.buy_value,
+			sell_value = EXCLUDED.sell_value,
+			net_value = EXCLUDED.net_value,
+			fetched_at = COALESCE(EXCLUDED.fetched_at, historical_fii_dii.fetched_at)
+	`, date.Format("2006-01-02"), category, buy, sell, net, fetchedAt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// RecordLVTradeImport logs an import attempt in lvtrade_imports for audit.
+func (s *Store) RecordLVTradeImport(ctx context.Context, importType, sourcePath string, rowsRead, rowsInserted, rowsSkipped int, status, errMsg string) error {
+	_, err := s.Pool.Exec(ctx, `
+		INSERT INTO lvtrade_imports (import_type, source_path, rows_read, rows_inserted, rows_skipped, status, error_message)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
+	`, importType, sourcePath, rowsRead, rowsInserted, rowsSkipped, status, errMsg)
+	return err
+}
+
+// GetRecentLVTradeImports returns recent rows from lvtrade_imports.
+func (s *Store) GetRecentLVTradeImports(ctx context.Context, limit int) ([]LVTradeImportRecord, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT id, import_type, source_path, rows_read, rows_inserted, rows_skipped, status, COALESCE(error_message,''), imported_at
+		FROM lvtrade_imports ORDER BY imported_at DESC LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LVTradeImportRecord
+	for rows.Next() {
+		var r LVTradeImportRecord
+		if err := rows.Scan(&r.ID, &r.ImportType, &r.SourcePath, &r.RowsRead, &r.RowsInserted, &r.RowsSkipped, &r.Status, &r.ErrorMessage, &r.ImportedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

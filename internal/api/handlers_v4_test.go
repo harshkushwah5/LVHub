@@ -35,6 +35,7 @@ func TestWeek4OptionsEndpoints(t *testing.T) {
 		"/api/historical/candles?symbol=NIFTY&tf=ONE_DAY",
 		"/api/historical/options?symbol=NIFTY",
 		"/api/historical/vix",
+		"/api/backfill/lvtrade-imports?limit=20",
 	}
 	for _, path := range routes {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

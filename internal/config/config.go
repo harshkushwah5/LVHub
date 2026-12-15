@@ -67,8 +67,9 @@ type Config struct {
 	OpenAIBaseURL    string           `mapstructure:"openai_base_url"`
 	TelegramBotToken string           `mapstructure:"telegram_bot_token"`
 	TelegramChatID   string           `mapstructure:"telegram_chat_id"`
-	LVTradeBaseURL         string           `mapstructure:"lvtrade_base_url"`
-	AppEnv                 string           `mapstructure:"app_env"`
+	LVTradeBaseURL         string                   `mapstructure:"lvtrade_base_url"`
+	LVTradeDataPath        string                   `mapstructure:"lvtrade_data_path"`
+	AppEnv                 string                   `mapstructure:"app_env"`
 	CFAccessTeamDomain     string           `mapstructure:"cf_access_team_domain"`
 	CFAccessAud            string           `mapstructure:"cf_access_aud"`
 	AdminEmails            map[string]bool  `mapstructure:"-"`
@@ -94,6 +95,7 @@ func Load(configPaths ...string) (*Config, error) {
 	v.SetDefault("openai_model", "gpt-4o-mini")
 	v.SetDefault("openai_base_url", "https://api.openai.com/v1")
 	v.SetDefault("lvtrade_base_url", "http://localhost:8000")
+	v.SetDefault("lvtrade_data_path", "D:/harsh/Trade tool/data")
 	v.SetDefault("app_env", "development")
 	v.SetDefault("server.port", 8080)
 	v.SetDefault("paper_trading.enabled", true)
@@ -155,7 +157,7 @@ func Load(configPaths ...string) (*Config, error) {
 		"APP_ENV", "CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD",
 		"LVHUB_ADMIN_EMAILS", "LVHUB_SERVICE_API_KEY",
 		"TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ADMIN_CHAT_IDS",
-		"LVTRADE_BRIDGE_ENABLED",
+		"LVTRADE_BRIDGE_ENABLED", "LVTRADE_DATA_PATH",
 		"COMPOSER_ENABLED", "COMPOSER_MAX_ACTIVE", "COMPOSER_MIN_SAMPLES", "COMPOSER_MIN_EDGE_PCT",
 	} {
 		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -175,6 +177,9 @@ func Load(configPaths ...string) (*Config, error) {
 	cfg.TelegramAdminChatIDs = parseChatIDList(v.GetString("telegram_admin_chat_ids"))
 	if cfg.ServerPort == 0 {
 		cfg.ServerPort = v.GetInt("server.port")
+	}
+	if cfg.LVTradeDataPath == "" {
+		cfg.LVTradeDataPath = v.GetString("backfill.lvtrade.default_path")
 	}
 	if !v.IsSet("paper_trading_enabled") {
 		cfg.PaperTradingEnabled = v.GetBool("paper_trading.enabled")

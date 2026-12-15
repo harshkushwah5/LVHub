@@ -120,12 +120,32 @@ func main() {
 	angelClient := clients.NewAngelClient(cfg.AngelAPIKey, cfg.AngelClientCode, cfg.AngelMPIN, cfg.AngelTOTPSecret, cfg.AngelBaseURL, nil)
 	if subcmd == "backfill" {
 		fs := flag.NewFlagSet("backfill", flag.ExitOnError)
-		jobType := fs.String("type", "all", "candles|bhavcopy|vix|sector|iv-compute|all")
+		jobType := fs.String("type", "all", "candles|bhavcopy|vix|sector|iv-compute|all|lvtrade-import")
 		symbol := fs.String("symbol", "NIFTY", "symbol")
 		timeframeStr := fs.String("tf", "ONE_DAY", "ONE_MINUTE|FIVE_MINUTE|FIFTEEN_MINUTE|ONE_DAY")
 		fromStr := fs.String("from", "", "YYYY-MM-DD")
 		toStr := fs.String("to", "", "YYYY-MM-DD")
+		lvPath := fs.String("lvtrade-path", cfg.LVTradeDataPath, "Absolute path to LVTrade data folder")
 		_ = fs.Parse(os.Args[2:])
+
+		if *jobType == "lvtrade-import" {
+			if *lvPath == "" {
+				log.Fatal().Msg("--lvtrade-path required for lvtrade-import")
+			}
+			imp := backfill.NewLVTradeImporter(store, *lvPath, log.Logger)
+			res, err := imp.ImportAll(ctx)
+			if err != nil {
+				log.Fatal().Err(err).Msg("lvtrade import failed")
+			}
+			log.Info().
+				Int("history_files", res.HistoryCandles.FilesScanned).
+				Int("history_inserted", res.HistoryCandles.RowsInserted).
+				Int("shadow_inserted", res.ShadowCandles.RowsInserted).
+				Int("fii_dii_inserted", res.FIIDII.RowsInserted).
+				Int("option_obs_inserted", res.OptionObs.RowsInserted).
+				Msg("lvtrade import summary")
+			return
+		}
 
 		to := time.Now().UTC()
 		if *toStr != "" {
