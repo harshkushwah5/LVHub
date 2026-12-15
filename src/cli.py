@@ -16,7 +16,7 @@ from src.agents.historical.agent import HistoricalDataAgent
 from src.agents.leaf_agents import NewsSentimentAgent
 from src.agents.market_trend.agent import MarketTrendAgentV2
 from src.agents.news_sentiment.agent import NewsSentimentAgentV2
-from src.agents.strategy.agent import StrategyTestingAgent
+from src.agents.strategy.agent import StrategyTestingAgent, StrategyTestingAgentV2
 from src.core.config import Settings, get_settings
 from src.core.cost_tracker import ApiCostTracker
 from src.core.database import SharedResearchCore
@@ -445,6 +445,22 @@ def gate_cmd(
     return {"error": f"Invalid gate action: {action}"}
 
 
+def backtest_cmd(
+    cfg: Settings,
+    strategy: str = "ema_crossover",
+    symbol: str = "NIFTY",
+    compare_all: bool = False,
+) -> dict[str, Any]:
+    """Run real-data backtest for a single strategy or compare all strategies."""
+    agent = StrategyTestingAgentV2(
+        raw_market_dir=cfg.raw_data_dir / "market",
+        processed_backtests_dir=cfg.processed_data_dir / "backtests",
+    )
+    if compare_all:
+        return agent.run_weekly_comparison(symbol=symbol)
+    return agent.run_single(strategy=strategy, symbol=symbol)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser for python -m src.cli."""
     parser = argparse.ArgumentParser(prog="lvhub", description="LVHub Research CLI Runner")
@@ -485,6 +501,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_gate.add_argument("gate_action", choices=["status", "approve", "reject"], help="Gate action")
     p_gate.add_argument("--brief-id", default=None, help="Brief ID for approve/reject")
     p_gate.add_argument("--reason", default="", help="Rejection reason")
+
+    p_bt = sub.add_parser("backtest", help="Run Strategy Testing Agent v2 real-data backtest")
+    p_bt.add_argument("--strategy", default="ema_crossover", help="Strategy name")
+    p_bt.add_argument("--symbol", default="NIFTY", help="Symbol to backtest")
+    p_bt.add_argument("--all", action="store_true", dest="compare_all", help="Compare all strategies")
     return parser
 
 
@@ -517,6 +538,13 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
         output = brief_cmd(cfg)
     elif args.command == "gate":
         output = gate_cmd(cfg, action=args.gate_action, brief_id=args.brief_id, reason=args.reason)
+    elif args.command == "backtest":
+        output = backtest_cmd(
+            cfg,
+            strategy=args.strategy,
+            symbol=args.symbol,
+            compare_all=args.compare_all,
+        )
     else:
         parser.print_help()
         return 1

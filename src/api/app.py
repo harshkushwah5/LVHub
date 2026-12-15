@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from src.agents.release_gate import ReleaseGate
 from src.agents.research_manager import ResearchManager
+from src.agents.strategy.agent import StrategyTestingAgentV2
 from src.analytics.portfolio_optimizer import optimize_portfolio
 from src.analytics.risk_sizing import analyze_risk_and_sizing
 from src.analytics.sentiment_analyzer import analyze_sentiment
@@ -526,6 +527,29 @@ def create_app(
             "uptime_30d_pct": uptime.uptime_percentage_30d(),
             "costs": tracker.summary(),
         }
+
+    @application.get("/api/backtest/latest")
+    async def api_backtest_latest() -> dict[str, object]:
+        latest_path = cfg.processed_data_dir / "backtests" / "latest.json"
+        if latest_path.is_file():
+            return json.loads(latest_path.read_text(encoding="utf-8"))
+        history = _load_json_history(cfg.processed_data_dir / "backtests", days=1)
+        return history[0] if history else {"status": "empty"}
+
+    @application.get("/api/backtest/history")
+    async def api_backtest_history(days: int = Query(default=30, ge=1, le=365)) -> dict[str, object]:
+        items = _load_json_history(cfg.processed_data_dir / "backtests", days=days)
+        return {"days": days, "history": items}
+
+    @application.post("/api/backtest/run", dependencies=[Depends(verify_api_key)])
+    async def api_backtest_run(symbol: str = "NIFTY", strategy: str | None = None) -> dict[str, object]:
+        agent = StrategyTestingAgentV2(
+            raw_market_dir=cfg.data_dir / "raw" / "market",
+            processed_backtests_dir=cfg.processed_data_dir / "backtests",
+        )
+        if strategy:
+            return agent.run_single(strategy=strategy, symbol=symbol)
+        return agent.run_weekly_comparison(symbol=symbol)
 
     @application.get("/api/status")
     async def api_status() -> dict[str, object]:
