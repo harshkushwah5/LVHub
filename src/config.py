@@ -140,6 +140,9 @@ class Settings(BaseModel):
     openai_model: str = Field(default="gpt-4o-mini")
     openai_timeout_seconds: float = Field(default=20.0, gt=0.0)
 
+    telegram_bot_token: str = Field(default="")
+    telegram_chat_id: str = Field(default="")
+
     @classmethod
     def from_env(
         cls,
