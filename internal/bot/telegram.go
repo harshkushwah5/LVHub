@@ -18,6 +18,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/clients"
 	"github.com/harshkushwah5/LVHub/internal/greeks"
 	"github.com/harshkushwah5/LVHub/internal/learning"
+	"github.com/harshkushwah5/LVHub/internal/paper"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 	"github.com/harshkushwah5/LVHub/internal/watchlist"
 )
@@ -39,6 +40,7 @@ type Bot struct {
 	allowedChatIDs map[int64]bool
 	adminChatIDs   map[int64]bool
 	audit          *audit.Logger
+	paperTrader    *paper.Trader
 	mu             sync.Mutex
 	challenges     map[int64]killswitchChallenge
 }
@@ -80,6 +82,11 @@ func (b *Bot) SetAllowedChats(allowed, admins []int64) {
 // AttachAudit attaches an append-only audit logger to the bot.
 func (b *Bot) AttachAudit(al *audit.Logger) {
 	b.audit = al
+}
+
+// AttachPaper attaches the internal paper Trader to the bot.
+func (b *Bot) AttachPaper(t *paper.Trader) {
+	b.paperTrader = t
 }
 
 // SetBacktestRunner attaches a callback for /backtest <strategy>.
@@ -146,7 +153,7 @@ func isDestructiveTelegramCmd(text string) bool {
 	}
 	cmd := strings.ToLower(strings.TrimPrefix(parts[0], "/"))
 	switch cmd {
-	case "stop":
+	case "stop", "paper_close":
 		return true
 	case "killswitch":
 		return len(parts) >= 2 && (strings.EqualFold(parts[1], "reset") || strings.EqualFold(parts[1], "confirm"))
@@ -516,6 +523,107 @@ func (b *Bot) HandleCommandForChat(ctx context.Context, chatID int64, text strin
 		}
 		return fmt.Sprintf("Options Perf (%s, %dd): trades=%d, wins=%d, losses=%d, winRate=%.1f%%, totalPnL=₹%.2f, avgPnL=₹%.2f",
 			perf.Symbol, days, perf.TotalTrades, perf.Wins, perf.Losses, perf.WinRate*100, perf.TotalPnL, perf.AvgPnL)
+
+	case "paper_open":
+		var positions []storage.PaperPosition
+		if b.paperTrader != nil {
+			positions = b.paperTrader.GetOpenPositions()
+		} else if b.store != nil {
+			positions, _ = b.store.GetOpenPaperPositions(ctx)
+		}
+		if len(positions) == 0 {
+			return "No open paper positions."
+		}
+		var sb strings.Builder
+		sb.WriteString("Open Paper Positions:\n")
+		for _, p := range positions {
+			sb.WriteString(fmt.Sprintf("- #%d %s %s %.0f entry=%.2f curr=%.2f uPnL=₹%.2f\n",
+				p.ID, p.Symbol, p.OptionType, p.Strike, p.EntryPremium, p.CurrentPremium, p.UnrealizedPnL))
+		}
+		return sb.String()
+
+	case "paper_history":
+		if b.store == nil {
+			return "Paper history unavailable"
+		}
+		days := 7
+		if len(parts) >= 2 {
+			if d, err := strconv.Atoi(parts[1]); err == nil && d > 0 {
+				days = d
+			}
+		}
+		since := time.Now().UTC().AddDate(0, 0, -days)
+		positions, err := b.store.GetPaperPositionsSince(ctx, since)
+		if err != nil {
+			return "Failed fetching paper history: " + err.Error()
+		}
+		var sb strings.Builder
+		closedCount := 0
+		for _, p := range positions {
+			if p.Status == "open" {
+				continue
+			}
+			closedCount++
+			sb.WriteString(fmt.Sprintf("- #%d %s %s %.0f PnL=₹%.2f (%s: %s)\n",
+				p.ID, p.Symbol, p.OptionType, p.Strike, p.RealizedPnL, p.Status, p.CloseReason))
+		}
+		if closedCount == 0 {
+			return fmt.Sprintf("No closed paper positions in last %dd.", days)
+		}
+		return fmt.Sprintf("Closed Paper Positions (%dd):\n%s", days, sb.String())
+
+	case "paper_pnl":
+		if b.store == nil {
+			return "Paper P&L unavailable"
+		}
+		period := "today"
+		if len(parts) >= 2 {
+			period = strings.ToLower(parts[1])
+		}
+		now := time.Now().UTC()
+		var since time.Time
+		switch period {
+		case "week":
+			since = now.AddDate(0, 0, -7)
+		case "month":
+			since = now.AddDate(0, 0, -30)
+		default:
+			period = "today"
+			since = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		}
+		positions, err := b.store.GetPaperPositionsSince(ctx, since)
+		if err != nil {
+			return "Failed fetching paper P&L: " + err.Error()
+		}
+		var realized, unrealized float64
+		var closed, open int
+		for _, p := range positions {
+			if p.Status == "open" {
+				open++
+				unrealized += p.UnrealizedPnL
+			} else {
+				closed++
+				realized += p.RealizedPnL
+			}
+		}
+		return fmt.Sprintf("Paper P&L (%s): realized=₹%.2f (%d closed), unrealized=₹%.2f (%d open), net=₹%.2f",
+			period, realized, closed, unrealized, open, realized+unrealized)
+
+	case "paper_close":
+		if len(parts) < 2 {
+			return "Usage: /paper_close <id>"
+		}
+		id, err := strconv.Atoi(parts[1])
+		if err != nil || id <= 0 {
+			return "Invalid position ID"
+		}
+		if b.paperTrader == nil {
+			return "Paper trader unavailable"
+		}
+		if err := b.paperTrader.ManualClose(ctx, id, 0); err != nil {
+			return "Failed closing paper position: " + err.Error()
+		}
+		return fmt.Sprintf("Closed paper position #%d", id)
 
 	default:
 		return "Commands: /status, /signals, /pnl, /options <symbol>, /options_signals, /options_trades, /options_perf <symbol> [days], /learn, /sectors, /breadth, /backtest <strategy>, /watch"

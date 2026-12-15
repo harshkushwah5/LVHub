@@ -15,6 +15,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/entry"
 	"github.com/harshkushwah5/LVHub/internal/eventbus"
 	"github.com/harshkushwah5/LVHub/internal/gate"
+	"github.com/harshkushwah5/LVHub/internal/paper"
 	"github.com/harshkushwah5/LVHub/internal/risk"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 	"github.com/harshkushwah5/LVHub/internal/timeframe"
@@ -42,13 +43,25 @@ type ResearchManager struct {
 	chatID     string
 	bus        *eventbus.EventBus
 	riskMgr    *risk.RiskManagerV2
-	smartEntry *entry.SmartEntry
-	mtf        *timeframe.MTFAnalyzer
+	smartEntry           *entry.SmartEntry
+	mtf                  *timeframe.MTFAnalyzer
+	paperTrader          *paper.Trader
+	lvTradeBridgeEnabled bool
 }
 
 // AttachMTF attaches MTFAnalyzer so RunCycle includes multi-timeframe confluence in consensus.
 func (m *ResearchManager) AttachMTF(mtf *timeframe.MTFAnalyzer) {
 	m.mtf = mtf
+}
+
+// AttachPaperTrader attaches the internal paper Trader to ResearchManager.
+func (m *ResearchManager) AttachPaperTrader(t *paper.Trader) {
+	m.paperTrader = t
+}
+
+// SetLVTradeBridgeEnabled toggles forwarding approved signals to external LVTrade.
+func (m *ResearchManager) SetLVTradeBridgeEnabled(enabled bool) {
+	m.lvTradeBridgeEnabled = enabled
 }
 
 // AttachWeek3 wires EventBus, RiskManagerV2, and SmartEntry into ResearchManager.
@@ -68,12 +81,13 @@ func NewResearchManager(
 	chatID string,
 ) *ResearchManager {
 	return &ResearchManager{
-		agents:   agentList,
-		store:    store,
-		gate:     releaseGate,
-		bridge:   br,
-		telegram: tg,
-		chatID:   chatID,
+		agents:               agentList,
+		store:                store,
+		gate:                 releaseGate,
+		bridge:               br,
+		telegram:             tg,
+		chatID:               chatID,
+		lvTradeBridgeEnabled: true,
 	}
 }
 
@@ -182,6 +196,12 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 				return cons, nil
 			}
 		}
+		if m.paperTrader != nil && m.store != nil {
+			sigs, _ := m.store.GetRecentOptionsSignals(ctx, "NIFTY", 1)
+			if len(sigs) > 0 && sigs[0].Direction != "WAIT" {
+				_, _ = m.paperTrader.OpenPosition(ctx, sigs[0])
+			}
+		}
 		var dailyLoss float64
 		if m.store != nil {
 			if pnl, err := m.store.GetDailyPnL(ctx); err == nil && pnl < 0 {
@@ -201,7 +221,7 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 		}
 		dec := m.gate.Evaluate(cand, dailyLoss, 0)
 		cons.GateDecision = &dec
-		if dec.Approved && m.bridge != nil {
+		if dec.Approved && m.bridge != nil && m.lvTradeBridgeEnabled {
 			_ = m.bridge.SendShadowSignal(ctx, bridge.ShadowSignalPayload{
 				Symbol:     dec.Candidate.Symbol,
 				Direction:  dec.Candidate.Direction,

@@ -53,6 +53,10 @@ type Config struct {
 	TelegramAllowedChatIDs []int64          `mapstructure:"-"`
 	TelegramAdminChatIDs   []int64          `mapstructure:"-"`
 	ServerPort             int              `mapstructure:"server_port"`
+	PaperTradingEnabled    bool             `mapstructure:"paper_trading_enabled"`
+	TargetRiskMultiple     float64          `mapstructure:"target_risk_multiple"`
+	MaxConcurrentPositions int              `mapstructure:"max_concurrent_positions"`
+	LVTradeBridgeEnabled   bool             `mapstructure:"lvtrade_bridge_enabled"`
 	Strategies             []StrategyConfig `mapstructure:"strategies"`
 	Risk                   RiskConfig       `mapstructure:"risk"`
 }
@@ -67,6 +71,10 @@ func Load(configPaths ...string) (*Config, error) {
 	v.SetDefault("lvtrade_base_url", "http://localhost:8000")
 	v.SetDefault("app_env", "development")
 	v.SetDefault("server.port", 8080)
+	v.SetDefault("paper_trading.enabled", true)
+	v.SetDefault("paper_trading.target_risk_multiple", 2.0)
+	v.SetDefault("paper_trading.max_concurrent_positions", 3)
+	v.SetDefault("lvtrade_bridge_enabled", false)
 	v.SetDefault("risk.max_capital", 15000.0)
 	v.SetDefault("risk.max_per_position", 6500.0)
 	v.SetDefault("risk.max_positions", 3)
@@ -107,6 +115,7 @@ func Load(configPaths ...string) (*Config, error) {
 		"APP_ENV", "CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD",
 		"LVHUB_ADMIN_EMAILS", "LVHUB_SERVICE_API_KEY",
 		"TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ADMIN_CHAT_IDS",
+		"LVTRADE_BRIDGE_ENABLED",
 	} {
 		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
 			v.Set(strings.ToLower(key), val)
@@ -125,6 +134,15 @@ func Load(configPaths ...string) (*Config, error) {
 	cfg.TelegramAdminChatIDs = parseChatIDList(v.GetString("telegram_admin_chat_ids"))
 	if cfg.ServerPort == 0 {
 		cfg.ServerPort = v.GetInt("server.port")
+	}
+	if !v.IsSet("paper_trading_enabled") {
+		cfg.PaperTradingEnabled = v.GetBool("paper_trading.enabled")
+	}
+	if cfg.TargetRiskMultiple == 0 {
+		cfg.TargetRiskMultiple = v.GetFloat64("paper_trading.target_risk_multiple")
+	}
+	if cfg.MaxConcurrentPositions == 0 {
+		cfg.MaxConcurrentPositions = v.GetInt("paper_trading.max_concurrent_positions")
 	}
 	if len(cfg.Strategies) == 0 {
 		cfg.Strategies = []StrategyConfig{

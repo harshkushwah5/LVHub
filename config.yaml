@@ -58,3 +58,8 @@ reports:
   daily_time: "15:45"
   weekly_time: "16:00"
   timezone: "Asia/Kolkata"
+
+paper_trading:
+  enabled: true
+  target_risk_multiple: 2.0
+  max_concurrent_positions: 3

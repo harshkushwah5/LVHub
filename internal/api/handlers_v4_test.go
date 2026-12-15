@@ -18,6 +18,9 @@ func TestWeek4OptionsEndpoints(t *testing.T) {
 		"/api/options/signals?symbol=NIFTY&limit=10",
 		"/api/options/trades?status=open",
 		"/api/options/performance?symbol=NIFTY&days=30",
+		"/api/paper/positions?status=open",
+		"/api/paper/pnl?period=today",
+		"/paper",
 	}
 	for _, path := range routes {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

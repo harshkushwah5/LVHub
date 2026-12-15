@@ -29,6 +29,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/learning"
 	"github.com/harshkushwah5/LVHub/internal/logging"
 	"github.com/harshkushwah5/LVHub/internal/manager"
+	"github.com/harshkushwah5/LVHub/internal/paper"
 	"github.com/harshkushwah5/LVHub/internal/realtime"
 	"github.com/harshkushwah5/LVHub/internal/reports"
 	"github.com/harshkushwah5/LVHub/internal/risk"
@@ -136,6 +137,7 @@ func main() {
 	riskMgr.AttachAudit(auditLogger)
 	smartEntry := entry.New(angelClient, store, bus, log.Logger)
 	mgr.AttachWeek3(bus, riskMgr, smartEntry)
+	mgr.SetLVTradeBridgeEnabled(cfg.LVTradeBridgeEnabled)
 
 	if subcmd == "run" {
 		res, runErr := mgr.RunCycle(ctx)
@@ -168,6 +170,18 @@ func main() {
 	weeklyRpt := reports.NewWeeklyGenerator(store, tgClient, cfg.TelegramChatID, log.Logger)
 
 	mgr.AttachMTF(mtfAnalyzer)
+
+	var paperTrader *paper.Trader
+	if cfg.PaperTradingEnabled {
+		paperTrader = paper.New(store, bus, smartExit, riskMgr, log.Logger)
+		paperTrader.Configure(cfg.TargetRiskMultiple, cfg.MaxConcurrentPositions)
+		if err := paperTrader.LoadOpenPositions(ctx); err != nil {
+			log.Warn().Err(err).Msg("could not load open paper positions")
+		}
+		mgr.AttachPaperTrader(paperTrader)
+		paperSub := paper.NewSubscriber(paperTrader, bus, log.Logger)
+		go paperSub.Start(ctx)
+	}
 
 	go priceFeed.Start(ctx)
 	go oiMon.Start(ctx)
@@ -222,6 +236,7 @@ func main() {
 	tgBot := bot.NewBot(tgClient, store, cfg.TelegramChatID)
 	tgBot.SetAllowedChats(cfg.TelegramAllowedChatIDs, cfg.TelegramAdminChatIDs)
 	tgBot.AttachAudit(auditLogger)
+	tgBot.AttachPaper(paperTrader)
 	go tgBot.Start(ctx)
 
 	var cfAccess *api.CFAccess
@@ -235,6 +250,7 @@ func main() {
 	h := api.NewHandlers(store)
 	h.AttachWeek3(bus, riskMgr, vixAn)
 	h.AttachSecurity(cfg.ServiceAPIKey, cfg.AdminEmails, cfAccess, auditLogger)
+	h.AttachPaper(paperTrader)
 	srv := api.NewServer(store, h)
 	go func() {
 		<-ctx.Done()
