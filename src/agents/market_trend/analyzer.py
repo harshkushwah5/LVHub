@@ -11,6 +11,14 @@ from src.agents.market_trend.indicators import adx, atr, ema, macd, rsi
 from src.data_ingestion.storage import load_market_data
 from src.schemas.trend import SectorReport, TrendReport
 
+# Per-(symbol, end_date, resolved_base_dir, lookback_days) daily indicator cache
+_TREND_CACHE: dict[tuple[str, str, str, int], TrendReport] = {}
+
+
+def clear_trend_cache() -> None:
+    """Clear the in-memory daily trend & indicator cache."""
+    _TREND_CACHE.clear()
+
 
 def _resolve_date_window(
     target_date: str | None = None,
@@ -31,6 +39,9 @@ def analyze_trend(
     """Load recent market data for `symbol` and compute a structured TrendReport."""
     sym = symbol.upper().strip()
     start_str, end_str = _resolve_date_window(target_date=target_date, lookback_days=lookback_days)
+    cache_key = (sym, end_str, str(Path(base_dir).resolve()), lookback_days)
+    if df is None and cache_key in _TREND_CACHE:
+        return _TREND_CACHE[cache_key]
 
     data = df.copy() if df is not None else load_market_data(sym, (start_str, end_str), base_dir=base_dir)
     if data.empty:
@@ -116,7 +127,7 @@ def analyze_trend(
         else end_str
     )
 
-    return TrendReport(
+    report = TrendReport(
         symbol=sym,
         date=report_date,
         trend=trend,
@@ -130,6 +141,9 @@ def analyze_trend(
         reasoning="; ".join(reasons),
         sector_rotation=None,
     )
+    if df is None:
+        _TREND_CACHE[cache_key] = report
+    return report
 
 
 def analyze_sector_rotation(

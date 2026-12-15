@@ -98,7 +98,8 @@ class TelegramBotClient:
                 logger.error("Telegram permanent error (token/request): %s", exc)
                 raise
             except RetryAfter as exc:
-                delay = float(getattr(exc, "retry_after", self.base_backoff_seconds * (2**attempt)))
+                raw_ra = getattr(exc, "retry_after", self.base_backoff_seconds * (2**attempt))
+                delay = float(raw_ra.total_seconds()) if hasattr(raw_ra, "total_seconds") else float(raw_ra)
                 logger.warning(
                     "Telegram RetryAfter (attempt %d/%d): waiting %.2fs",
                     attempt + 1,
