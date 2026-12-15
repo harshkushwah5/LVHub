@@ -8,6 +8,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/rs/zerolog"
 
 	"github.com/harshkushwah5/LVHub/internal/monitoring"
 	"github.com/harshkushwah5/LVHub/internal/storage"
@@ -38,6 +39,12 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 		serviceMW = APIKeyMiddleware(h.serviceAPIKey, h.audit)
 	}
 	app.Post("/api/signals/incoming", serviceMW, h.PostIncomingSignal)
+	if h.lvCallback != nil {
+		app.Post("/api/lvtrade/callback", serviceMW, h.lvCallback.HandleCallback)
+	} else {
+		cb := NewLVTradeCallbackHandler(h.store, h.bus, zerolog.Nop())
+		app.Post("/api/lvtrade/callback", serviceMW, cb.HandleCallback)
+	}
 
 	api := app.Group("/api")
 	if h.cfAccess != nil {
@@ -122,6 +129,15 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/historical/vix", h.GetHistoricalVIX)
 	api.Post("/backfill/lvtrade-import", adminMW, h.PostLVTradeImport)
 	api.Get("/backfill/lvtrade-imports", h.GetLVTradeImports)
+
+	// Week 4 Day 8: LVTrade Bridge Control & Audit
+	api.Get("/bridge/status", h.GetBridgeStatus)
+	api.Post("/bridge/enable", adminMW, h.PostBridgeEnable)
+	api.Post("/bridge/disable", adminMW, h.PostBridgeDisable)
+	api.Post("/bridge/live", adminMW, h.PostBridgeLive)
+	api.Post("/bridge/dryrun", adminMW, h.PostBridgeDryRun)
+	api.Get("/bridge/outbound", h.GetBridgeOutbound)
+	api.Get("/bridge/callbacks", h.GetBridgeCallbacks)
 	api.Get("/reports/daily", h.GetDailyReport)
 	api.Get("/reports/weekly", h.GetWeeklyReports)
 	api.Get("/export/trades", h.ExportTradesCSV)

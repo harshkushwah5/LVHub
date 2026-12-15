@@ -11,9 +11,34 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"github.com/harshkushwah5/LVHub/internal/audit"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 )
+
+// OutboundStore abstracts storage operations for LVTradeBridge.
+type OutboundStore interface {
+	InsertOutboundSignal(ctx context.Context, out storage.LVTradeOutbound) (int, error)
+	UpdateOutboundStatus(ctx context.Context, lvhubSignalID int, status, orderID, errMsg string) error
+	InsertReport(ctx context.Context, agentName, reportType, symbol string, data map[string]interface{}, confidence float64) (int64, error)
+}
+
+// OutboundSignal is the Day 8 full-loop payload sent to LVTrade /api/shadow-signal.
+type OutboundSignal struct {
+	LVHubSignalID  int     `json:"lvhub_signal_id"`
+	CallbackURL    string  `json:"callback_url"`
+	IdempotencyKey string  `json:"idempotency_key"`
+	Symbol         string  `json:"symbol"`
+	Direction      string  `json:"direction"`
+	Strategy       string  `json:"strategy"`
+	EntryPrice     float64 `json:"entry_price"`
+	StopLoss       float64 `json:"stop_loss"`
+	Target         float64 `json:"target"`
+	Lots           int     `json:"lots"`
+	Confidence     float64 `json:"confidence"`
+	DryRun         bool    `json:"dry_run"`
+}
 
 // ShadowSignalPayload matches LVTrade's POST /api/shadow-signal contract.
 type ShadowSignalPayload struct {
@@ -31,15 +56,19 @@ type ShadowSignalPayload struct {
 type LVTradeBridge struct {
 	baseURL       string
 	httpClient    *http.Client
-	store         *storage.Store
+	store         OutboundStore
 	sleepFn       func(time.Duration)
 	audit         *audit.Logger
+	callbackURL   string
+	enabled       bool
+	dryRun        bool
+	log           zerolog.Logger
 	mu            sync.Mutex
 	sentSignalIDs map[int64]bool
 }
 
 // NewLVTradeBridge constructs an LVTradeBridge.
-func NewLVTradeBridge(baseURL string, httpClient *http.Client, store *storage.Store) *LVTradeBridge {
+func NewLVTradeBridge(baseURL string, httpClient *http.Client, store OutboundStore) *LVTradeBridge {
 	if baseURL == "" {
 		baseURL = "http://localhost:8000"
 	}
@@ -51,8 +80,140 @@ func NewLVTradeBridge(baseURL string, httpClient *http.Client, store *storage.St
 		httpClient:    httpClient,
 		store:         store,
 		sleepFn:       time.Sleep,
+		dryRun:        true,
 		sentSignalIDs: make(map[int64]bool),
 	}
+}
+
+// Configure sets callback URL, enabled state, and dry_run mode.
+func (b *LVTradeBridge) Configure(callbackURL string, enabled, dryRun bool, logger zerolog.Logger) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.callbackURL = strings.TrimRight(callbackURL, "/")
+	b.enabled = enabled
+	b.dryRun = dryRun
+	b.log = logger
+}
+
+// Status returns (enabled, dryRun).
+func (b *LVTradeBridge) Status() (bool, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.enabled, b.dryRun
+}
+
+// SetEnabled toggles bridge enabled state.
+func (b *LVTradeBridge) SetEnabled(enabled bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.enabled = enabled
+}
+
+// SetDryRun toggles dry-run mode.
+func (b *LVTradeBridge) SetDryRun(dryRun bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.dryRun = dryRun
+}
+
+// SendSignal persists an outbound record to lvtrade_outbound and POSTs OutboundSignal with retries.
+func (b *LVTradeBridge) SendSignal(ctx context.Context, sig storage.OptionsSignal, paperPositionID int) (int, error) {
+	b.mu.Lock()
+	enabled := b.enabled
+	dryRun := b.dryRun
+	cbURL := b.callbackURL
+	b.mu.Unlock()
+
+	if !enabled {
+		b.log.Info().Int("options_signal_id", sig.ID).Msg("bridge disabled, signal not sent to LVTrade")
+		return 0, nil
+	}
+
+	target := sig.Premium + 2*(sig.Premium-sig.StopLoss)
+	outbound := storage.LVTradeOutbound{
+		SourceOptionsSignalID: sig.ID,
+		SourcePaperPositionID: paperPositionID,
+		Symbol:                sig.Symbol,
+		Direction:             sig.Direction,
+		Strategy:              "options_consensus",
+		EntryPrice:            sig.Premium,
+		StopLoss:              sig.StopLoss,
+		Target:                target,
+		Confidence:            sig.Confidence,
+		LotsSent:              1,
+	}
+
+	lvhubSignalID := 1
+	if b.store != nil {
+		var err error
+		lvhubSignalID, err = b.store.InsertOutboundSignal(ctx, outbound)
+		if err != nil {
+			return 0, err
+		}
+	}
+
+	idemKey := fmt.Sprintf("lvhub-%d-%d", lvhubSignalID, time.Now().UnixNano())
+	payload := OutboundSignal{
+		LVHubSignalID:  lvhubSignalID,
+		CallbackURL:    cbURL,
+		IdempotencyKey: idemKey,
+		Symbol:         sig.Symbol,
+		Direction:      sig.Direction,
+		Strategy:       "options_consensus",
+		EntryPrice:     sig.Premium,
+		StopLoss:       sig.StopLoss,
+		Target:         target,
+		Lots:           1,
+		Confidence:     sig.Confidence,
+		DryRun:         dryRun,
+	}
+
+	if err := b.postPayloadWithRetry(ctx, payload); err != nil {
+		if b.store != nil {
+			_ = b.store.UpdateOutboundStatus(ctx, lvhubSignalID, "timeout", "", err.Error())
+		}
+		return lvhubSignalID, err
+	}
+
+	if b.store != nil {
+		_ = b.store.UpdateOutboundStatus(ctx, lvhubSignalID, "sent", "", "")
+	}
+	b.log.Info().Int("lvhub_signal_id", lvhubSignalID).Bool("dry_run", dryRun).Msg("signal sent to lvtrade")
+	return lvhubSignalID, nil
+}
+
+func (b *LVTradeBridge) postPayloadWithRetry(ctx context.Context, payload OutboundSignal) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	backoffs := []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second}
+	var lastErr error
+	for attempt := 0; attempt <= 3; attempt++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, b.baseURL+"/api/shadow-signal", bytes.NewReader(raw))
+		if reqErr != nil {
+			return reqErr
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, doErr := b.httpClient.Do(req)
+		if doErr == nil {
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode < 400 {
+				return nil
+			}
+			lastErr = fmt.Errorf("lvtrade HTTP %d: %s", resp.StatusCode, string(body))
+		} else {
+			lastErr = doErr
+		}
+		if attempt < len(backoffs) {
+			b.sleepFn(backoffs[attempt])
+		}
+	}
+	return lastErr
 }
 
 // AttachAudit attaches an append-only audit logger to LVTradeBridge.

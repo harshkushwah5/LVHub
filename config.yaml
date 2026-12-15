@@ -104,3 +104,10 @@ backfill:
     candles_timeframe: "FIVE_MINUTE"
     shadow_timeframe: "ONE_MINUTE"
     include_option_obs: true
+
+lvtrade_bridge:
+  enabled: false
+  dry_run: true
+  callback_url: "http://localhost:8080"
+  outbound_retry_count: 3
+  outbound_timeout_ms: 10000

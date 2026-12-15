@@ -80,7 +80,9 @@ type Config struct {
 	PaperTradingEnabled    bool             `mapstructure:"paper_trading_enabled"`
 	TargetRiskMultiple     float64          `mapstructure:"target_risk_multiple"`
 	MaxConcurrentPositions int              `mapstructure:"max_concurrent_positions"`
-	LVTradeBridgeEnabled   bool             `mapstructure:"lvtrade_bridge_enabled"`
+	LVTradeBridgeEnabled   bool                     `mapstructure:"lvtrade_bridge_enabled"`
+	LVTradeBridgeDryRun    bool                     `mapstructure:"lvtrade_bridge_dry_run"`
+	LVTradeCallbackURL     string                   `mapstructure:"lvtrade_callback_url"`
 	Strategies             []StrategyConfig         `mapstructure:"strategies"`
 	Risk                   RiskConfig               `mapstructure:"risk"`
 	Composer               ComposerConfig           `mapstructure:"composer"`
@@ -102,6 +104,8 @@ func Load(configPaths ...string) (*Config, error) {
 	v.SetDefault("paper_trading.target_risk_multiple", 2.0)
 	v.SetDefault("paper_trading.max_concurrent_positions", 3)
 	v.SetDefault("lvtrade_bridge_enabled", false)
+	v.SetDefault("lvtrade_bridge_dry_run", true)
+	v.SetDefault("lvtrade_callback_url", "http://localhost:8080")
 	v.SetDefault("composer.enabled", true)
 	v.SetDefault("composer.max_active_strategies", 10)
 	v.SetDefault("composer.min_paper_trades_before_promotion", 50)
@@ -157,7 +161,7 @@ func Load(configPaths ...string) (*Config, error) {
 		"APP_ENV", "CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD",
 		"LVHUB_ADMIN_EMAILS", "LVHUB_SERVICE_API_KEY",
 		"TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ADMIN_CHAT_IDS",
-		"LVTRADE_BRIDGE_ENABLED", "LVTRADE_DATA_PATH",
+		"LVTRADE_BRIDGE_ENABLED", "LVTRADE_BRIDGE_DRY_RUN", "LVTRADE_CALLBACK_URL", "LVTRADE_DATA_PATH",
 		"COMPOSER_ENABLED", "COMPOSER_MAX_ACTIVE", "COMPOSER_MIN_SAMPLES", "COMPOSER_MIN_EDGE_PCT",
 	} {
 		if val := strings.TrimSpace(os.Getenv(key)); val != "" {

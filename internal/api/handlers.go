@@ -12,6 +12,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/audit"
 	"github.com/harshkushwah5/LVHub/internal/backfill"
 	"github.com/harshkushwah5/LVHub/internal/backtest"
+	"github.com/harshkushwah5/LVHub/internal/bridge"
 	"github.com/harshkushwah5/LVHub/internal/clients"
 	"github.com/harshkushwah5/LVHub/internal/composer"
 	"github.com/harshkushwah5/LVHub/internal/correlation"
@@ -44,6 +45,8 @@ type Handlers struct {
 	costGuard     *composer.CostGuard
 	weeklyBudget  int
 	angel         *clients.AngelClient
+	lvBridge      *bridge.LVTradeBridge
+	lvCallback    *LVTradeCallbackHandler
 	sseLimiter    *SSERateLimiter
 }
 
@@ -97,6 +100,16 @@ func (h *Handlers) AttachComposerAuto(cg *composer.CostGuard, weeklyBudget int) 
 // AttachAngel attaches AngelClient for manual backfill triggers.
 func (h *Handlers) AttachAngel(angel *clients.AngelClient) {
 	h.angel = angel
+}
+
+// AttachBridge attaches LVTradeBridge and initializes LVTradeCallbackHandler.
+func (h *Handlers) AttachBridge(b *bridge.LVTradeBridge, bus *eventbus.EventBus) {
+	h.lvBridge = b
+	if h.store != nil {
+		h.lvCallback = NewLVTradeCallbackHandler(h.store, bus, zerolog.Nop())
+	} else {
+		h.lvCallback = NewLVTradeCallbackHandler(nil, bus, zerolog.Nop())
+	}
 }
 
 // AttachWeek3 wires EventBus, RiskManagerV2, and VIXAnalyzer into Handlers.
