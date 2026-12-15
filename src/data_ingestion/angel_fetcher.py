@@ -17,6 +17,7 @@ from src.core.circuit_breaker import get_circuit_registry
 from src.core.logging import get_logger
 from src.core.retry import retry_async_call
 from src.core.validators import DataValidationError, validate_candle
+from src.core.watchlist import WatchlistManager
 from src.data_ingestion.storage import save_market_data
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -138,18 +139,22 @@ class AngelOneFetcher:
         symbol: str,
         target_date: str | None = None,
         lookback_days: int = 30,
+        token: str | None = None,
     ) -> dict[str, Any]:
         """Fetch daily OHLCV candles for one index/symbol and save CSV to data/raw/market/{date}/."""
         sym_key = symbol.upper()
-        if sym_key not in INDEX_TOKEN_MAP:
-            raise ValueError(f"Unsupported Angel One index symbol: {symbol}")
+        if token:
+            token_info = {"exchange": "NSE", "symboltoken": str(token), "tradingsymbol": sym_key}
+        elif sym_key in INDEX_TOKEN_MAP:
+            token_info = INDEX_TOKEN_MAP[sym_key]
+        else:
+            raise ValueError(f"Unsupported Angel One symbol without token: {symbol}")
 
         now_ist = datetime.now(IST)
         date_str = target_date or now_ist.date().isoformat()
         from_dt = (now_ist - timedelta(days=lookback_days)).strftime("%Y-%m-%d 09:15")
         to_dt = now_ist.strftime("%Y-%m-%d 15:30")
 
-        token_info = INDEX_TOKEN_MAP[sym_key]
         params = {
             "exchange": token_info["exchange"],
             "symboltoken": token_info["symboltoken"],
@@ -240,6 +245,38 @@ class AngelOneFetcher:
                 logger.error("Failed fetching %s from Angel One: %s", sym, exc)
                 errors.append(f"{sym}: {exc}")
                 results[sym.upper()] = {"symbol": sym.upper(), "status": "error", "error": str(exc)}
+
+        return {
+            "date": date_str,
+            "symbols": results,
+            "fetched_count": sum(1 for r in results.values() if r.get("status") == "ok"),
+            "errors": errors,
+        }
+
+    async def fetch_watchlist_data(
+        self,
+        watchlist_path: str | Path = Path("config/watchlist.yaml"),
+        target_date: str | None = None,
+        lookback_days: int = 30,
+    ) -> dict[str, Any]:
+        """Fetch daily candles for all symbols in config/watchlist.yaml (1 req/sec rate limit)."""
+        items = WatchlistManager(watchlist_path).get_watchlist()
+        date_str = target_date or datetime.now(IST).date().isoformat()
+        results: dict[str, Any] = {}
+        errors: list[str] = []
+
+        for item in items:
+            try:
+                results[item.symbol] = await self.fetch_symbol_candles(
+                    symbol=item.symbol,
+                    target_date=date_str,
+                    lookback_days=lookback_days,
+                    token=item.token or None,
+                )
+            except Exception as exc:
+                logger.error("Failed fetching watchlist symbol %s: %s", item.symbol, exc)
+                errors.append(f"{item.symbol}: {exc}")
+                results[item.symbol] = {"symbol": item.symbol, "status": "error", "error": str(exc)}
 
         return {
             "date": date_str,

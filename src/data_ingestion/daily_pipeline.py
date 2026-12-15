@@ -51,6 +51,7 @@ async def run_daily_pipeline(
     tavily_client: TavilyNewsClient | None = None,
     target_date: str | None = None,
     holidays: set[str] | None = None,
+    watchlist_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Orchestrate daily Angel One market data + Tavily NSE news fetch at 16:00 IST."""
     cfg = settings or get_settings()
@@ -104,6 +105,14 @@ async def run_daily_pipeline(
                 "market_result": market_result,
                 "schedule_ist": schedule_str,
             }
+
+        if watchlist_path is not None and Path(watchlist_path).is_file():
+            wl_res = await fetcher.fetch_watchlist_data(
+                watchlist_path=watchlist_path,
+                target_date=date_str,
+            )
+            market_result["watchlist"] = wl_res
+            errors.extend(wl_res.get("errors") or [])
     except Exception as exc:
         logger.error("Market data fetch failed: %s", exc)
         errors.append(f"market_fetch: {exc}")
