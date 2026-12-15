@@ -1,0 +1,21 @@
+[Unit]
+Description=LVHub Research Agent
+After=network.target
+
+[Service]
+Type=simple
+User=lvhub
+Group=lvhub
+WorkingDirectory=/opt/lvhub
+ExecStart=/opt/lvhub/lvhub serve
+Restart=always
+RestartSec=5
+EnvironmentFile=/opt/lvhub/.env
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/lvhub
+
+[Install]
+WantedBy=multi-user.target
