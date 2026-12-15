@@ -21,7 +21,12 @@
     </div>
   </header>
 
-  <main>
+  <nav class="tabs">
+    <button class="tab-btn active" id="tab-overview-btn" onclick="switchTab('overview')">Overview</button>
+    <button class="tab-btn secondary" id="tab-monitor-btn" onclick="switchTab('monitor')">System Monitor</button>
+  </nav>
+
+  <main id="tab-overview">
     <section class="card">
       <h2>System Health</h2>
       <div id="health-badge">Loading...</div>
@@ -59,9 +64,53 @@
     </section>
   </main>
 
+  <main id="tab-monitor" class="hidden">
+    <section class="card">
+      <h2>Component Health &amp; Uptime</h2>
+      <div id="uptime-summary" class="muted">Loading...</div>
+      <div id="component-cards" class="comp-grid" style="margin-top:0.6rem;"></div>
+    </section>
+
+    <section class="card">
+      <h2>Circuit Breakers &amp; Cost Tracker</h2>
+      <div id="circuit-list" class="muted">Loading...</div>
+      <div id="cost-summary" style="margin-top:0.75rem;"></div>
+    </section>
+
+    <section class="card">
+      <h2>API Call Counts (24hr)</h2>
+      <div class="chart-wrap"><canvas id="apiCallsChart"></canvas></div>
+    </section>
+
+    <section class="card">
+      <h2>Error Rate Trend (7 Days)</h2>
+      <div class="chart-wrap"><canvas id="errorRateChart"></canvas></div>
+    </section>
+  </main>
+
   <script>
     let trendChartObj = null;
     let pnlChartObj = null;
+    let apiCallsChartObj = null;
+    let errorRateChartObj = null;
+
+    function switchTab(tab) {
+      const ov = document.getElementById("tab-overview");
+      const mon = document.getElementById("tab-monitor");
+      const ovBtn = document.getElementById("tab-overview-btn");
+      const monBtn = document.getElementById("tab-monitor-btn");
+      if (tab === "monitor") {
+        ov.classList.add("hidden");
+        mon.classList.remove("hidden");
+        monBtn.classList.add("active"); monBtn.classList.remove("secondary");
+        ovBtn.classList.remove("active"); ovBtn.classList.add("secondary");
+      } else {
+        mon.classList.add("hidden");
+        ov.classList.remove("hidden");
+        ovBtn.classList.add("active"); ovBtn.classList.remove("secondary");
+        monBtn.classList.remove("active"); monBtn.classList.add("secondary");
+      }
+    }
 
     function badgeClass(status) {
       const s = (status || "").toLowerCase();
@@ -76,14 +125,15 @@
     }
 
     async function loadAll() {
-      const [health, trend, trendHist, sent, brief, fb, gate] = await Promise.all([
+      const [health, trend, trendHist, sent, brief, fb, gate, mon] = await Promise.all([
         fetchJson("/api/health"),
         fetchJson("/api/trend/latest"),
         fetchJson("/api/trend/history?days=7"),
         fetchJson("/api/sentiment/latest"),
         fetchJson("/api/brief/latest"),
         fetchJson("/api/feedback/performance"),
-        fetchJson("/api/gate/status")
+        fetchJson("/api/gate/status"),
+        fetchJson("/api/monitoring/summary")
       ]);
 
       document.getElementById("health-badge").innerHTML =
@@ -136,6 +186,48 @@
         `<span class="badge ${badgeClass(gate.gate1_passed ? "ok" : gStatus)}">${gStatus}</span>`;
       document.getElementById("gate-warnings").innerHTML = (gate.warnings || gate.blocking_reasons || [])
         .map(w => `<li>${w}</li>`).join("");
+
+      // System Monitor tab population
+      const sysH = mon.health || {};
+      document.getElementById("uptime-summary").innerHTML =
+        `Overall: <span class="badge ${badgeClass(sysH.overall_status)}">${sysH.overall_status || "UNKNOWN"}</span> | 30d Uptime: <strong>${mon.uptime_30d_pct || 100}%</strong>`;
+      const comps = sysH.components || {};
+      document.getElementById("component-cards").innerHTML = Object.entries(comps)
+        .map(([k, v]) => `<div class="comp-card"><strong>${k}</strong><br><span class="badge ${badgeClass(v.status)}">${v.status}</span></div>`).join("");
+
+      const circuits = mon.circuits || {};
+      document.getElementById("circuit-list").innerHTML = Object.entries(circuits)
+        .map(([k, v]) => `<span class="badge ${badgeClass(v.state === 'CLOSED' ? 'ok' : v.state)}">${k}: ${v.state}</span>`).join(" ");
+
+      const costs = mon.costs || {};
+      const dCost = costs.daily || {};
+      const mCost = costs.monthly || {};
+      document.getElementById("cost-summary").innerHTML =
+        `Daily: <strong>₹${(dCost.cost_inr || 0).toFixed(2)}</strong> | Monthly: <strong>₹${(mCost.cost_inr || 0).toFixed(2)}</strong> | Tavily Free Left: ${mCost.tavily_free_remaining ?? 1000}`;
+
+      const counts24 = mon.api_calls_24h || {};
+      const aCtx = document.getElementById("apiCallsChart").getContext("2d");
+      if (apiCallsChartObj) apiCallsChartObj.destroy();
+      apiCallsChartObj = new Chart(aCtx, {
+        type: "bar",
+        data: {
+          labels: Object.keys(counts24),
+          datasets: [{ label: "24h Calls", data: Object.values(counts24), backgroundColor: ["#38bdf8", "#a855f7", "#22c55e"] }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      const err7d = mon.error_rate_7d || [];
+      const eCtx = document.getElementById("errorRateChart").getContext("2d");
+      if (errorRateChartObj) errorRateChartObj.destroy();
+      errorRateChartObj = new Chart(eCtx, {
+        type: "line",
+        data: {
+          labels: err7d.map(x => x.date),
+          datasets: [{ label: "Error Rate %", data: err7d.map(x => x.error_rate_pct), borderColor: "#ef4444", tension: 0.25 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
 
       document.getElementById("last-refresh").textContent = `Updated: ${new Date().toLocaleTimeString()}`;
     }
