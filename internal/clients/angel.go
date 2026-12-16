@@ -292,6 +292,25 @@ func (c *AngelClient) GetHistoricalCandles(ctx context.Context, exchange, symbol
 	return candles, nil
 }
 
+// ResetCircuit clears the circuit breaker's failure count and returns it to Closed state.
+func (c *AngelClient) ResetCircuit() {
+	if c.breaker != nil {
+		c.breaker.Reset()
+	}
+}
+
+// setDefaultHeaders attaches the identity headers Angel SmartAPI requires on every request (AB1012).
+func (c *AngelClient) setDefaultHeaders(req *http.Request) {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-UserType", "USER")
+	req.Header.Set("X-SourceID", "WEB")
+	req.Header.Set("X-ClientLocalIP", "127.0.0.1")
+	req.Header.Set("X-ClientPublicIP", "127.0.0.1")
+	req.Header.Set("X-MACAddress", "aa:bb:cc:dd:ee:ff")
+	req.Header.Set("X-PrivateKey", c.apiKey)
+}
+
 func (c *AngelClient) doPost(ctx context.Context, path string, body any, withAuth bool, out any) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -305,11 +324,7 @@ func (c *AngelClient) doPost(ctx context.Context, path string, body any, withAut
 		if err != nil {
 			return err
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("X-PrivateKey", c.apiKey)
-		req.Header.Set("X-UserType", "USER")
-		req.Header.Set("X-SourceID", "WEB")
+		c.setDefaultHeaders(req)
 		if withAuth {
 			c.mu.Lock()
 			jwt := c.jwtToken

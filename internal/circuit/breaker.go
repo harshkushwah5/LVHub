@@ -58,6 +58,16 @@ func (b *Breaker) State() State {
 	return b.state
 }
 
+// Reset clears failure state and returns the breaker to Closed.
+func (b *Breaker) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.failures = 0
+	b.state = StateClosed
+	b.lastFailureAt = time.Time{}
+	b.halfOpenInFlight = false
+}
+
 // Execute runs fn if the circuit permits it; HalfOpen allows one probe request.
 func (b *Breaker) Execute(ctx context.Context, fn func(context.Context) error) error {
 	if ctx.Err() != nil {
