@@ -20,15 +20,16 @@ type SymbolSpec struct {
 
 // PriceFeed polls Angel One quotes at a fixed interval, stores price_ticks, and publishes EventPriceTick.
 type PriceFeed struct {
-	angel    *clients.AngelClient
-	bus      *eventbus.EventBus
-	pgBus    *eventbus.PGBus
-	store    *storage.Store
-	symbols     []SymbolSpec
-	interval    time.Duration
-	yahoo       *clients.YahooClient
-	lastYahooAt time.Time
-	log         zerolog.Logger
+	angel           *clients.AngelClient
+	bus             *eventbus.EventBus
+	pgBus           *eventbus.PGBus
+	store           *storage.Store
+	symbols         []SymbolSpec
+	interval        time.Duration
+	marketHoursOnly bool
+	yahoo           *clients.YahooClient
+	lastYahooAt     time.Time
+	log             zerolog.Logger
 }
 
 // NewPriceFeed constructs a PriceFeed (default 1s polling interval).
@@ -61,6 +62,21 @@ func (pf *PriceFeed) SetYahooClient(y *clients.YahooClient) {
 	pf.yahoo = y
 }
 
+// SetMarketHoursOnly restricts Start polling to NSE market hours (Mon-Fri 09:15-15:30 IST).
+func (pf *PriceFeed) SetMarketHoursOnly(enabled bool) {
+	pf.marketHoursOnly = enabled
+}
+
+func isNSEMarketHoursIST(now time.Time) bool {
+	ist := time.FixedZone("IST", 5*3600+30*60)
+	loc := now.In(ist)
+	if loc.Weekday() < time.Monday || loc.Weekday() > time.Friday {
+		return false
+	}
+	mins := loc.Hour()*60 + loc.Minute()
+	return mins >= 9*60+15 && mins <= 15*60+30
+}
+
 // Start runs the quote polling loop until ctx is cancelled.
 func (pf *PriceFeed) Start(ctx context.Context) {
 	ticker := time.NewTicker(pf.interval)
@@ -71,6 +87,9 @@ func (pf *PriceFeed) Start(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if pf.marketHoursOnly && !isNSEMarketHoursIST(time.Now()) {
+				continue
+			}
 			pf.PollOnce(ctx)
 		}
 	}

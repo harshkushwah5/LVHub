@@ -3,6 +3,7 @@ package backfill
 import (
 	"context"
 	"errors"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -54,6 +55,7 @@ func (m *mockBackfillStore) GetPendingBackfillJobs(_ context.Context) ([]storage
 			out = append(out, j)
 		}
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
 

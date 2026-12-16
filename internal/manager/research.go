@@ -234,13 +234,16 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 						if slPct <= 0 {
 							slPct = 0.30
 						}
+						premium, strike, expiry, lotSize := m.resolveOptionPricing(ctx, state.Symbol, optType)
 						_, _ = m.paperTrader.OpenPosition(ctx, storage.OptionsSignal{
 							Symbol:     state.Symbol,
 							Direction:  optType,
 							Confidence: fs.Result.Confidence * 100,
-							Premium:    100.0,
-							LotSize:    75,
-							StopLoss:   100.0 * (1.0 - slPct),
+							Strike:     strike,
+							Expiry:     expiry,
+							Premium:    premium,
+							LotSize:    lotSize,
+							StopLoss:   math.Round(premium*(1.0-slPct)*100) / 100,
 							Reason:     "composer:" + fs.Spec.Name,
 							Context:    map[string]interface{}{"strategy_id": fs.StrategyID, "strategy_name": fs.Spec.Name},
 						})
@@ -256,21 +259,25 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 		if m.bus != nil {
 			_ = m.bus.Publish(ctx, eventbus.NewSignalFiredEvent("NIFTY", cons.Direction, cons.AvgConfidence))
 		}
+		liveSpot := m.resolveLiveSpot(ctx, "NIFTY", reports)
 		if m.smartEntry != nil {
 			ec := m.smartEntry.Check(ctx, entry.EntryCandidate{
 				Symbol:        "NIFTY",
 				Direction:     cons.Direction,
-				LTP:           100.0,
+				LTP:           liveSpot,
 				MTFConfluence: cons.AvgConfidence,
 			})
 			if !ec.Passed {
 				return cons, nil
 			}
 		}
-		if m.paperTrader != nil && m.store != nil {
-			sigs, _ := m.store.GetRecentOptionsSignals(ctx, "NIFTY", 1)
-			if len(sigs) > 0 && sigs[0].Direction != "WAIT" {
-				_, _ = m.paperTrader.OpenPosition(ctx, sigs[0])
+		var recentOptSig *storage.OptionsSignal
+		if m.store != nil {
+			if sigs, _ := m.store.GetRecentOptionsSignals(ctx, "NIFTY", 1); len(sigs) > 0 {
+				recentOptSig = &sigs[0]
+				if m.paperTrader != nil && recentOptSig.Direction != "WAIT" {
+					_, _ = m.paperTrader.OpenPosition(ctx, *recentOptSig)
+				}
 			}
 		}
 		var dailyLoss float64
@@ -279,15 +286,30 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 				dailyLoss = math.Abs(pnl)
 			}
 		}
+		entryPx := liveSpot
+		slPx := math.Round(entryPx*0.8*100) / 100
+		targetPx := math.Round(entryPx*1.4*100) / 100
+		qty := 25
+		if recentOptSig != nil && recentOptSig.Premium > 0 {
+			entryPx = recentOptSig.Premium
+			slPx = recentOptSig.StopLoss
+			if slPx <= 0 {
+				slPx = math.Round(entryPx*0.7*100) / 100
+			}
+			targetPx = math.Round(entryPx*1.4*100) / 100
+			if recentOptSig.LotSize > 0 {
+				qty = recentOptSig.LotSize
+			}
+		}
 		cand := gate.SignalCandidate{
 			Symbol:       "NIFTY",
 			Direction:    cons.Direction,
 			Strategy:     "consensus",
-			EntryPrice:   100.0,
-			StopLoss:     80.0,
-			Target:       140.0,
-			Qty:          25,
-			PositionSize: 2500.0,
+			EntryPrice:   entryPx,
+			StopLoss:     slPx,
+			Target:       targetPx,
+			Qty:          qty,
+			PositionSize: math.Round(entryPx*float64(qty)*100) / 100,
 			Confidence:   cons.AvgConfidence,
 		}
 		dec := m.gate.Evaluate(cand, dailyLoss, 0)
@@ -312,4 +334,45 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 	}
 
 	return cons, nil
+}
+
+func (m *ResearchManager) resolveOptionPricing(ctx context.Context, symbol, optType string) (premium, strike float64, expiry time.Time, lotSize int) {
+	premium = 100.0
+	lotSize = 75
+	if m.store == nil {
+		return
+	}
+	if sigs, err := m.store.GetRecentOptionsSignals(ctx, symbol, 5); err == nil {
+		for _, s := range sigs {
+			if s.Premium > 0 && (optType == "" || s.Direction == optType || s.Direction == "WAIT") {
+				premium = s.Premium
+				strike = s.Strike
+				expiry = s.Expiry
+				if s.LotSize > 0 {
+					lotSize = s.LotSize
+				}
+				return
+			}
+		}
+	}
+	return
+}
+
+func (m *ResearchManager) resolveLiveSpot(ctx context.Context, symbol string, reports []*agents.AgentReport) float64 {
+	for _, r := range reports {
+		if r == nil || r.Data == nil {
+			continue
+		}
+		if v, ok := r.Data["nifty_ltp"].(float64); ok && v > 0 {
+			return v
+		}
+	}
+	if m.store != nil {
+		for _, key := range []string{"Nifty 50", symbol} {
+			if ticks, err := m.store.GetRecentTicks(ctx, key, 1); err == nil && len(ticks) > 0 && ticks[0].LTP > 0 {
+				return ticks[0].LTP
+			}
+		}
+	}
+	return 100.0
 }

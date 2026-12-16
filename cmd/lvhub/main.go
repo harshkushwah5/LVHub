@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -242,7 +243,8 @@ func main() {
 		{Exchange: "NSE", Symbol: "Nifty 50", Token: clients.AngelSymbolTokens["NIFTY"]},
 		{Exchange: "NSE", Symbol: "Nifty Bank", Token: clients.AngelSymbolTokens["BANKNIFTY"]},
 	}
-	priceFeed := realtime.NewPriceFeed(angelClient, bus, pgBus, store, symbols, time.Second, log.Logger)
+	priceFeed := realtime.NewPriceFeed(angelClient, bus, pgBus, store, symbols, 15*time.Second, log.Logger)
+	priceFeed.SetMarketHoursOnly(true)
 	oiMon := realtime.NewOIMonitor(angelClient, bus, store, []string{"NIFTY", "BANKNIFTY"}, 0.15, 5*time.Minute, log.Logger)
 	smartExit := exit.New(angelClient, store, bus, log.Logger)
 	vixAn := correlation.NewVIXAnalyzer(bus)
@@ -333,14 +335,8 @@ func main() {
 	go oiMon.Start(ctx)
 	go smartExit.StartTickListener(ctx, bus)
 	go func() {
-		ist, _ := time.LoadLocation("Asia/Kolkata")
 		runIfMarketHours := func() {
-			loc := time.Now().In(ist)
-			if loc.Weekday() < time.Monday || loc.Weekday() > time.Friday {
-				return
-			}
-			mins := loc.Hour()*60 + loc.Minute()
-			if mins < 9*60+15 || mins > 15*60+30 {
+			if !isNSEMarketHours(time.Now()) {
 				return
 			}
 			if _, rErr := mgr.RunCycle(ctx); rErr != nil {
@@ -367,13 +363,16 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-mtfTicker.C:
+				if !isNSEMarketHours(time.Now()) {
+					continue
+				}
 				_, _ = mtfAnalyzer.Analyze(ctx, "NIFTY", clients.AngelSymbolTokens["NIFTY"])
 				_, _ = mtfAnalyzer.Analyze(ctx, "BANKNIFTY", clients.AngelSymbolTokens["BANKNIFTY"])
 			}
 		}
 	}()
 	go func() {
-		ist, _ := time.LoadLocation("Asia/Kolkata")
+		ist := istLocation()
 		t := time.NewTicker(1 * time.Minute)
 		defer t.Stop()
 		var lastDaily, lastSession, lastCorr, lastWeekly, lastPromoter, lastAttr, lastAutoGen, lastAutoProm, lastWeeklyGen, lastOverfit string
@@ -479,5 +478,21 @@ func main() {
 	if err := api.Listen(srv, cfg.ServerPort); err != nil {
 		log.Error().Err(err).Msg("API server stopped")
 	}
+}
+
+func istLocation() *time.Location {
+	if loc, err := time.LoadLocation("Asia/Kolkata"); err == nil && loc != nil {
+		return loc
+	}
+	return time.FixedZone("IST", 5*3600+30*60)
+}
+
+func isNSEMarketHours(now time.Time) bool {
+	loc := now.In(istLocation())
+	if loc.Weekday() < time.Monday || loc.Weekday() > time.Friday {
+		return false
+	}
+	mins := loc.Hour()*60 + loc.Minute()
+	return mins >= 9*60+15 && mins <= 15*60+30
 }
 
