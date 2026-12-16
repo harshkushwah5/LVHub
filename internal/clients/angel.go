@@ -3,10 +3,13 @@ package clients
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -82,7 +85,19 @@ func NewAngelClient(apiKey, clientCode, mpin, totpSecret, baseURL string, httpCl
 		baseURL = "https://apiconnect.angelone.in"
 	}
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 10 * time.Second}
+		tr := &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   5 * time.Second,
+				KeepAlive: 15 * time.Second,
+			}).DialContext,
+			MaxIdleConns:        10,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     30 * time.Second,
+			TLSHandshakeTimeout: 5 * time.Second,
+			TLSNextProto:        make(map[string]func(authority string, c *tls.Conn) http.RoundTripper),
+		}
+		httpClient = &http.Client{Timeout: 10 * time.Second, Transport: tr}
 	}
 	return &AngelClient{
 		apiKey:     apiKey,
@@ -334,6 +349,24 @@ func (c *AngelClient) doPost(ctx context.Context, path string, body any, withAut
 			}
 		}
 		resp, err := c.httpClient.Do(req)
+		if err != nil && isTransientNetErr(err) {
+			if tr, ok := c.httpClient.Transport.(*http.Transport); ok {
+				tr.CloseIdleConnections()
+			}
+			if retryReq, rErr := http.NewRequestWithContext(callCtx, http.MethodPost, c.baseURL+path, bytes.NewReader(raw)); rErr == nil {
+				c.setDefaultHeaders(retryReq)
+				retryReq.Header.Set("Connection", "close")
+				if withAuth {
+					c.mu.Lock()
+					jwt := c.jwtToken
+					c.mu.Unlock()
+					if jwt != "" {
+						retryReq.Header.Set("Authorization", "Bearer "+jwt)
+					}
+				}
+				resp, err = c.httpClient.Do(retryReq)
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -360,4 +393,15 @@ func asFloat(v any) float64 {
 	default:
 		return 0
 	}
+}
+
+func isTransientNetErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "wsarecv") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "eof") ||
+		strings.Contains(msg, "broken pipe")
 }
