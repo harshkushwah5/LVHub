@@ -112,3 +112,18 @@ func TestAngelHeadersIncluded(t *testing.T) {
 	assert.Equal(t, "test-api-key", capturedReq.Header.Get("X-PrivateKey"))
 	assert.Equal(t, "Bearer fake-jwt", capturedReq.Header.Get("Authorization"))
 }
+
+func TestYahooClientFallbackQuote(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Contains(t, r.URL.Path, "/v8/finance/chart/")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"chart":{"result":[{"meta":{"regularMarketPrice":25680.5,"chartPreviousClose":25500.0}}]}}`))
+	}))
+	defer ts.Close()
+
+	yc := NewYahooClient(ts.URL, ts.Client())
+	q, err := yc.GetQuote(context.Background(), "Nifty 50", "99926000")
+	require.NoError(t, err)
+	assert.InDelta(t, 25680.5, q.LTP, 0.01)
+	assert.InDelta(t, 25500.0, q.Close, 0.01)
+}

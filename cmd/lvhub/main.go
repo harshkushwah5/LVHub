@@ -333,6 +333,33 @@ func main() {
 	go oiMon.Start(ctx)
 	go smartExit.StartTickListener(ctx, bus)
 	go func() {
+		ist, _ := time.LoadLocation("Asia/Kolkata")
+		runIfMarketHours := func() {
+			loc := time.Now().In(ist)
+			if loc.Weekday() < time.Monday || loc.Weekday() > time.Friday {
+				return
+			}
+			mins := loc.Hour()*60 + loc.Minute()
+			if mins < 9*60+15 || mins > 15*60+30 {
+				return
+			}
+			if _, rErr := mgr.RunCycle(ctx); rErr != nil {
+				log.Warn().Err(rErr).Msg("scheduled research cycle failed")
+			}
+		}
+		runIfMarketHours()
+		rcTicker := time.NewTicker(5 * time.Minute)
+		defer rcTicker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-rcTicker.C:
+				runIfMarketHours()
+			}
+		}
+	}()
+	go func() {
 		mtfTicker := time.NewTicker(5 * time.Minute)
 		defer mtfTicker.Stop()
 		for {

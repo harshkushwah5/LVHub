@@ -24,9 +24,11 @@ type PriceFeed struct {
 	bus      *eventbus.EventBus
 	pgBus    *eventbus.PGBus
 	store    *storage.Store
-	symbols  []SymbolSpec
-	interval time.Duration
-	log      zerolog.Logger
+	symbols     []SymbolSpec
+	interval    time.Duration
+	yahoo       *clients.YahooClient
+	lastYahooAt time.Time
+	log         zerolog.Logger
 }
 
 // NewPriceFeed constructs a PriceFeed (default 1s polling interval).
@@ -49,8 +51,14 @@ func NewPriceFeed(
 		store:    store,
 		symbols:  symbols,
 		interval: interval,
+		yahoo:    clients.NewYahooClient("", nil),
 		log:      log,
 	}
+}
+
+// SetYahooClient overrides the Yahoo Finance fallback client (for testing).
+func (pf *PriceFeed) SetYahooClient(y *clients.YahooClient) {
+	pf.yahoo = y
 }
 
 // Start runs the quote polling loop until ctx is cancelled.
@@ -78,6 +86,16 @@ func (pf *PriceFeed) PollOnce(ctx context.Context) {
 			return
 		}
 		q, err := pf.angel.GetQuote(ctx, spec.Exchange, spec.Symbol, spec.Token)
+		if err != nil {
+			if pf.yahoo != nil && time.Since(pf.lastYahooAt) >= 5*time.Second {
+				if yq, yErr := pf.yahoo.GetQuote(ctx, spec.Symbol, spec.Token); yErr == nil && yq != nil && yq.LTP > 0 {
+					pf.lastYahooAt = time.Now()
+					q = yq
+					err = nil
+					pf.log.Info().Str("symbol", spec.Symbol).Float64("ltp", q.LTP).Msg("price feed using yfinance fallback")
+				}
+			}
+		}
 		if err != nil {
 			pf.log.Warn().Err(err).Str("symbol", spec.Symbol).Msg("price feed quote error")
 			continue

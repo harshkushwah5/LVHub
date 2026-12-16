@@ -22,12 +22,11 @@ if (-not (Test-Path "$workDir\.env")) {
 # --- 2. Ensure log directory ---
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
-# --- 3. Define the action: start lvhub with output tee-d to log file ---
-# Hidden window so it doesn't pop up on your desktop
-$psCmd = "Set-Location '$workDir'; & '$exePath' serve *>&1 | Tee-Object -FilePath '$logFile' -Append"
+# --- 3. Define the action: start lvhub with UTF-8 output appended to log file ---
+$cmdArg = "/c `"`"$exePath`" serve >> `"$logFile`" 2>&1`""
 $action = New-ScheduledTaskAction `
-    -Execute "powershell.exe" `
-    -Argument "-NoProfile -WindowStyle Hidden -Command `"$psCmd`"" `
+    -Execute "cmd.exe" `
+    -Argument $cmdArg `
     -WorkingDirectory $workDir
 
 # --- 4. Trigger: weekdays 9:00 AM IST ---

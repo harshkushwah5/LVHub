@@ -28,13 +28,14 @@
   setInterval(tickClock, 1000);
   tickClock();
 
-  let healthCount = 0, healthOk = 0;
+  let healthCount = 0, healthOk = 0, lastSuccessAt = null;
   async function get(url) {
     healthCount++;
     try {
       const r = await fetch(url, { credentials: 'include' });
       if (!r.ok) throw new Error(r.status);
       healthOk++;
+      lastSuccessAt = Date.now();
       return await r.json();
     } catch (e) {
       console.warn('fetch failed', url, e);
@@ -46,6 +47,13 @@
     const dot = el('status-dot');
     const text = el('status-text');
     if (healthCount === 0) return;
+    const staleSec = lastSuccessAt ? Math.round((Date.now() - lastSuccessAt) / 1000) : 999;
+    if (!lastSuccessAt || staleSec > 30) {
+      dot.className = 'dot red';
+      const ts = lastSuccessAt ? new Date(lastSuccessAt).toTimeString().slice(0, 8) : 'never';
+      text.textContent = `stale / offline · last ${ts}`;
+      return;
+    }
     const rate = healthOk / healthCount;
     if (rate > 0.95) { dot.className = 'dot green'; text.textContent = 'all systems normal'; }
     else if (rate > 0.6) { dot.className = 'dot yellow'; text.textContent = 'degraded'; }
@@ -221,6 +229,8 @@
   }
 
   async function refreshAll() {
+    healthCount = 0;
+    healthOk = 0;
     await Promise.all([
       refreshPnL(), refreshMarket(), refreshComposer(), refreshRisk(),
       refreshPositions(), refreshLeaderboard(), refreshAudit(), refreshBridge(),
