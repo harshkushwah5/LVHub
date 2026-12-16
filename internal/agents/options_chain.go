@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/harshkushwah5/LVHub/internal/clients"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 )
@@ -41,14 +43,22 @@ type OptionsAnalysis struct {
 
 // OptionsChainAgent fetches and analyzes NIFTY + BANKNIFTY options chains.
 type OptionsChainAgent struct {
-	provider OptionChainProvider
-	store    *storage.Store
-	tokensFn func(symbol string) (expiry string, tokens []string)
+	provider  OptionChainProvider
+	yahoo     *clients.YahooClient
+	nfoMaster *clients.NFOMaster
+	store     *storage.Store
+	tokensFn  func(symbol string) (expiry string, tokens []string)
 }
 
 // NewOptionsChainAgent constructs an OptionsChainAgent.
 func NewOptionsChainAgent(provider OptionChainProvider, store *storage.Store, tokensFn func(symbol string) (string, []string)) *OptionsChainAgent {
-	return &OptionsChainAgent{provider: provider, store: store, tokensFn: tokensFn}
+	return &OptionsChainAgent{
+		provider:  provider,
+		yahoo:     clients.NewYahooClient("", nil),
+		nfoMaster: clients.NewNFOMaster(""),
+		store:     store,
+		tokensFn:  tokensFn,
+	}
 }
 
 // Name returns the agent identifier.
@@ -412,18 +422,32 @@ func (a *OptionsChainAgent) Run(ctx context.Context) (*AgentReport, error) {
 	for _, sym := range symbols {
 		q, err := a.provider.GetQuote(ctx, "NSE", sym, clients.AngelSymbolTokens[sym])
 		if err != nil {
-			continue
+			if a.yahoo != nil {
+				if yq, yerr := a.yahoo.GetQuote(ctx, sym, clients.AngelSymbolTokens[sym]); yerr == nil {
+					log.Warn().Err(err).Str("symbol", sym).Float64("ltp", yq.LTP).Msg("options_chain spot quote fallback to yfinance")
+					q = yq
+					err = nil
+				}
+			}
+			if err != nil {
+				log.Warn().Err(err).Str("symbol", sym).Msg("options_chain spot quote failed")
+				continue
+			}
 		}
 		expiry := now.Format("2006-01-02")
 		var tokens []string
 		if a.tokensFn != nil {
 			expiry, tokens = a.tokensFn(sym)
+		} else if a.nfoMaster != nil {
+			expiry, tokens = a.nfoMaster.GetATMOptionTokens(ctx, sym, q.LTP, 5)
 		}
 		if len(tokens) == 0 {
+			log.Warn().Str("symbol", sym).Msg("options_chain no NFO tokens resolved")
 			continue
 		}
 		quotes, err := a.provider.GetOptionChain(ctx, sym, expiry, tokens)
 		if err != nil || len(quotes) == 0 {
+			log.Warn().Err(err).Str("symbol", sym).Int("quotes", len(quotes)).Msg("options_chain fetch failed")
 			continue
 		}
 

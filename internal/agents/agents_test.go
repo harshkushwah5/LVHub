@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -99,4 +100,28 @@ func TestOptionsChainScoringKnownInputs(t *testing.T) {
 	assert.Equal(t, 24400.0, an.MaxPutOIStrike)
 	assert.Equal(t, "bullish", an.Direction)
 	assert.Greater(t, an.Confidence, 0.2)
+}
+
+type mockNewsProvider struct{}
+
+func (m *mockNewsProvider) NewsSearch(ctx context.Context, query string, days int) ([]clients.TavilyResult, error) {
+	return []clients.TavilyResult{
+		{Title: "NIFTY rally continues on strong FII inflows", Content: "Markets surge to record high", URL: "https://example.com/1"},
+		{Title: "Banking stocks gain on upbeat outlook", Content: "Positive growth momentum", URL: "https://example.com/2"},
+	}, nil
+}
+
+type errOpenAICompleter struct{}
+
+func (e *errOpenAICompleter) ChatCompletionJSON(ctx context.Context, system, user string, resultPtr any) error {
+	return fmt.Errorf("openai HTTP 429: credit_balance_exhausted")
+}
+
+func TestNewsSentimentKeywordFallback(t *testing.T) {
+	ns := NewNewsSentimentAgent(&mockNewsProvider{}, &errOpenAICompleter{}, nil)
+	rep, err := ns.Run(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "news_sentiment", rep.Agent)
+	assert.Equal(t, "bullish", rep.Signals[0].Direction)
+	assert.Equal(t, true, rep.Data["fallback"])
 }

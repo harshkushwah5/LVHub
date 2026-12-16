@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/harshkushwah5/LVHub/internal/clients"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 )
@@ -83,9 +85,12 @@ func (a *NewsSentimentAgent) Run(ctx context.Context) (*AgentReport, error) {
 	}
 
 	var parsed OpenAISentimentPayload
+	usedFallback := false
 	sysPrompt := `Analyze these Indian market news headlines. Return ONLY JSON with keys: "overall_sentiment" (float -1..1), "key_themes" ([]string), "risk_events" ([]string), "bullish_factors" ([]string), "bearish_factors" ([]string).`
 	if err := a.openai.ChatCompletionJSON(ctx, sysPrompt, sb.String(), &parsed); err != nil {
-		return nil, fmt.Errorf("openai sentiment analysis failed: %w", err)
+		log.Warn().Err(err).Msg("openai sentiment failed, using keyword fallback")
+		parsed = keywordSentimentFallback(articles)
+		usedFallback = true
 	}
 
 	dir := "neutral"
@@ -103,6 +108,7 @@ func (a *NewsSentimentAgent) Run(ctx context.Context) (*AgentReport, error) {
 		"bullish_factors":   parsed.BullishFactors,
 		"bearish_factors":   parsed.BearishFactors,
 		"article_count":     len(articles),
+		"fallback":          usedFallback,
 	}
 	sig := Signal{
 		Type:      "sentiment",
@@ -125,4 +131,56 @@ func (a *NewsSentimentAgent) Run(ctx context.Context) (*AgentReport, error) {
 		_, _ = a.store.InsertSignal(ctx, a.Name(), sig.Type, sig.Symbol, sig.Direction, sig.Strength, data)
 	}
 	return rep, nil
+}
+
+var (
+	bullishKeywords = []string{
+		"rally", "surge", "gain", "gains", "bullish", "breakout", "record high",
+		"buy", "buying", "inflow", "inflows", "upbeat", "optimism", "positive",
+		"outperform", "rebound", "recovery", "strong", "growth", "advance",
+	}
+	bearishKeywords = []string{
+		"fall", "falls", "drop", "slump", "plunge", "bearish", "selloff", "sell-off",
+		"selling", "outflow", "outflows", "weak", "decline", "loss", "losses",
+		"negative", "risk", "crash", "downturn", "pressure", "fear", "volatility",
+	}
+)
+
+// keywordSentimentFallback scores headlines deterministically when OpenAI is unavailable.
+func keywordSentimentFallback(articles []clients.TavilyResult) OpenAISentimentPayload {
+	var bullCount, bearCount int
+	var bullFactors, bearFactors []string
+	for _, art := range articles {
+		text := strings.ToLower(art.Title + " " + art.Content)
+		bHit, sHit := false, false
+		for _, kw := range bullishKeywords {
+			if strings.Contains(text, kw) {
+				bullCount++
+				bHit = true
+			}
+		}
+		for _, kw := range bearishKeywords {
+			if strings.Contains(text, kw) {
+				bearCount++
+				sHit = true
+			}
+		}
+		if bHit && len(bullFactors) < 3 && art.Title != "" {
+			bullFactors = append(bullFactors, art.Title)
+		}
+		if sHit && len(bearFactors) < 3 && art.Title != "" {
+			bearFactors = append(bearFactors, art.Title)
+		}
+	}
+	total := bullCount + bearCount
+	score := 0.0
+	if total > 0 {
+		score = math.Round((float64(bullCount-bearCount)/float64(total))*1000) / 1000
+	}
+	return OpenAISentimentPayload{
+		OverallSentiment: score,
+		KeyThemes:        []string{"keyword_fallback"},
+		BullishFactors:   bullFactors,
+		BearishFactors:   bearFactors,
+	}
 }

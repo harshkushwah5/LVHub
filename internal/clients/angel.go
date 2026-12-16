@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -243,11 +244,22 @@ func (c *AngelClient) GetOptionChain(ctx context.Context, symbol, expiry string,
 			if len(q.Depth.Sell) > 0 {
 				ask = q.Depth.Sell[0].Price
 			}
+			strike := q.StrikePrice
+			optType := q.OptionType
+			if optType == "" || strike == 0 {
+				pStrike, pType := parseOptionTradingSymbol(q.TradingSymbol)
+				if optType == "" {
+					optType = pType
+				}
+				if strike == 0 {
+					strike = pStrike
+				}
+			}
 			out = append(out, OptionQuote{
 				Symbol:     symbol,
 				Expiry:     expiry,
-				Strike:     q.StrikePrice,
-				OptionType: q.OptionType,
+				Strike:     strike,
+				OptionType: optType,
 				OI:         q.OpnInterest,
 				Volume:     q.TradeVolume,
 				IV:         q.IV,
@@ -404,4 +416,34 @@ func isTransientNetErr(err error) bool {
 		strings.Contains(msg, "connection reset") ||
 		strings.Contains(msg, "eof") ||
 		strings.Contains(msg, "broken pipe")
+}
+
+// parseOptionTradingSymbol extracts strike and option type (CE/PE) from symbols like NIFTY24DEC2425500CE.
+func parseOptionTradingSymbol(ts string) (float64, string) {
+	ts = strings.ToUpper(strings.TrimSpace(ts))
+	var optType string
+	if strings.HasSuffix(ts, "CE") {
+		optType = "CE"
+		ts = strings.TrimSuffix(ts, "CE")
+	} else if strings.HasSuffix(ts, "PE") {
+		optType = "PE"
+		ts = strings.TrimSuffix(ts, "PE")
+	} else {
+		return 0, ""
+	}
+	// Trailing 5 digits (or 4-6 digits) after the 2-digit year or month letters
+	// Angel NFO format: <NAME><DD><MMM><YY><STRIKE><CE|PE>
+	// Find last letter index (end of MMM) then skip 2 year digits.
+	lastLetter := -1
+	for i := 0; i < len(ts); i++ {
+		if ts[i] >= 'A' && ts[i] <= 'Z' {
+			lastLetter = i
+		}
+	}
+	if lastLetter >= 0 && lastLetter+3 < len(ts) {
+		if s, err := strconv.ParseFloat(ts[lastLetter+3:], 64); err == nil {
+			return s, optType
+		}
+	}
+	return 0, optType
 }

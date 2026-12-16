@@ -6,6 +6,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/harshkushwah5/LVHub/internal/clients"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 )
@@ -19,12 +21,17 @@ type MarketDataProvider interface {
 // MarketTrendAgent evaluates NIFTY 50, Bank NIFTY, India VIX, and 20-EMA regime.
 type MarketTrendAgent struct {
 	provider MarketDataProvider
+	yahoo    *clients.YahooClient
 	store    *storage.Store
 }
 
 // NewMarketTrendAgent creates a MarketTrendAgent.
 func NewMarketTrendAgent(provider MarketDataProvider, store *storage.Store) *MarketTrendAgent {
-	return &MarketTrendAgent{provider: provider, store: store}
+	return &MarketTrendAgent{
+		provider: provider,
+		yahoo:    clients.NewYahooClient("", nil),
+		store:    store,
+	}
 }
 
 // Name returns the agent identifier.
@@ -80,14 +87,52 @@ func (a *MarketTrendAgent) Run(ctx context.Context) (*AgentReport, error) {
 
 	niftyQ, err := a.provider.GetQuote(ctx, "NSE", "Nifty 50", clients.AngelSymbolTokens["NIFTY"])
 	if err != nil {
-		return nil, fmt.Errorf("fetch NIFTY quote: %w", err)
+		if a.yahoo != nil {
+			if yq, yerr := a.yahoo.GetQuote(ctx, "NIFTY", clients.AngelSymbolTokens["NIFTY"]); yerr == nil {
+				log.Warn().Err(err).Float64("ltp", yq.LTP).Msg("market_trend NIFTY quote fallback to yfinance")
+				niftyQ = yq
+				err = nil
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("fetch NIFTY quote: %w", err)
+		}
 	}
-	bankQ, _ := a.provider.GetQuote(ctx, "NSE", "Nifty Bank", clients.AngelSymbolTokens["BANKNIFTY"])
-	vixQ, _ := a.provider.GetQuote(ctx, "NSE", "India VIX", clients.AngelSymbolTokens["INDIAVIX"])
+	bankQ, bankErr := a.provider.GetQuote(ctx, "NSE", "Nifty Bank", clients.AngelSymbolTokens["BANKNIFTY"])
+	if bankErr != nil && a.yahoo != nil {
+		if yq, yerr := a.yahoo.GetQuote(ctx, "BANKNIFTY", clients.AngelSymbolTokens["BANKNIFTY"]); yerr == nil {
+			bankQ = yq
+		}
+	}
+	vixQ, vixErr := a.provider.GetQuote(ctx, "NSE", "India VIX", clients.AngelSymbolTokens["INDIAVIX"])
+	if vixErr != nil && a.yahoo != nil {
+		if yq, yerr := a.yahoo.GetQuote(ctx, "INDIAVIX", clients.AngelSymbolTokens["INDIAVIX"]); yerr == nil {
+			vixQ = yq
+		}
+	}
 
 	candles, err := a.provider.GetHistoricalCandles(ctx, "NSE", "NIFTY", clients.AngelSymbolTokens["NIFTY"], "ONE_DAY", from, now)
 	if err != nil {
-		return nil, fmt.Errorf("fetch NIFTY daily candles: %w", err)
+		if a.yahoo != nil {
+			if yc, yerr := a.yahoo.GetDailyCandles(ctx, "NIFTY"); yerr == nil && len(yc) > 0 {
+				log.Warn().Err(err).Int("candles", len(yc)).Msg("market_trend daily candles fallback to yfinance")
+				candles = yc
+				err = nil
+			}
+		}
+		if err != nil && a.store != nil {
+			if hc, herr := a.store.GetHistoricalCandles(ctx, "NIFTY", "1d", from, now); herr == nil && len(hc) > 0 {
+				log.Warn().Err(err).Int("candles", len(hc)).Msg("market_trend daily candles fallback to DB")
+				candles = make([]clients.Candle, len(hc))
+				for i, c := range hc {
+					candles[i] = clients.Candle{Timestamp: c.BarTime, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume}
+				}
+				err = nil
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("fetch NIFTY daily candles: %w", err)
+		}
 	}
 	if len(candles) > 20 {
 		candles = candles[len(candles)-20:]
