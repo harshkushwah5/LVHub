@@ -9,6 +9,7 @@
     composerSum:  '/api/composer/strategies?status=all',
     riskState:    '/api/risk/state',
     leaderboard:  '/api/composer/leaderboard?days=30&min_trades=10',
+    signals:      '/api/signals?limit=15',
     audit:        '/api/audit?limit=20',
     bridgeStatus: '/api/bridge/status',
     sseStream:    '/api/events/stream?filter=signal_fired,trade_opened,trade_closed,risk_alert',
@@ -154,6 +155,25 @@
     `).join('');
   }
 
+  async function refreshSignals() {
+    const d = await get(api.signals);
+    if (!d) return;
+    const feed = el('signals-feed');
+    if (feed.dataset.sseActive === '1') return;
+    const rows = d.signals || [];
+    if (rows.length === 0) {
+      feed.innerHTML = '<li><span class="time">—</span><span>No signals yet</span></li>';
+      return;
+    }
+    feed.innerHTML = rows.map(s => `
+      <li>
+        <span class="time">${fmtTime(s.created_at)}</span>
+        <span>${s.agent_name}</span>
+        <span>${s.symbol} → ${s.direction} · ${((s.strength || 0) * 100).toFixed(0)}%</span>
+      </li>
+    `).join('');
+  }
+
   async function refreshAudit() {
     const d = await get(api.audit);
     if (!d) return;
@@ -195,10 +215,10 @@
         setTimeout(connect, 5000);
       };
 
-      ev.addEventListener('signal_fired', (e) => prependFeed('signal', JSON.parse(e.data)));
-      ev.addEventListener('trade_opened', (e) => prependFeed('open', JSON.parse(e.data)));
-      ev.addEventListener('trade_closed', (e) => prependFeed('close', JSON.parse(e.data)));
-      ev.addEventListener('risk_alert',   (e) => prependFeed('alert', JSON.parse(e.data)));
+      ev.addEventListener('signal_fired', (e) => { feed.dataset.sseActive = '1'; prependFeed('signal', JSON.parse(e.data)); });
+      ev.addEventListener('trade_opened', (e) => { feed.dataset.sseActive = '1'; prependFeed('open', JSON.parse(e.data)); });
+      ev.addEventListener('trade_closed', (e) => { feed.dataset.sseActive = '1'; prependFeed('close', JSON.parse(e.data)); });
+      ev.addEventListener('risk_alert',   (e) => { feed.dataset.sseActive = '1'; prependFeed('alert', JSON.parse(e.data)); });
     }
 
     function prependFeed(kind, data) {
@@ -233,7 +253,7 @@
     healthOk = 0;
     await Promise.all([
       refreshPnL(), refreshMarket(), refreshComposer(), refreshRisk(),
-      refreshPositions(), refreshLeaderboard(), refreshAudit(), refreshBridge(),
+      refreshPositions(), refreshLeaderboard(), refreshSignals(), refreshAudit(), refreshBridge(),
     ]);
     updateSystemStatus();
   }
