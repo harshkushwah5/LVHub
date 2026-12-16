@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/harshkushwah5/LVHub/internal/agents"
@@ -160,8 +161,13 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 		agent := ag
 		g.Go(func() error {
 			rep, err := agent.Run(gctx)
-			if err != nil || rep == nil {
+			if err != nil {
+				log.Warn().Err(err).Str("agent", agent.Name()).Msg("agent run failed")
 				return nil // one failure must not fail the cycle
+			}
+			if rep == nil {
+				log.Warn().Str("agent", agent.Name()).Msg("agent returned nil report")
+				return nil
 			}
 			mu.Lock()
 			reports = append(reports, rep)
