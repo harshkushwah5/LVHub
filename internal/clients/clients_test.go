@@ -85,3 +85,30 @@ func TestAllClientsWithHTTPMocks(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, upds, 1)
 }
+
+func TestAngelHeadersIncluded(t *testing.T) {
+	var capturedReq *http.Request
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedReq = r
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":true,"data":{"fetched":[{"ltp":24500}]}}`))
+	}))
+	defer ts.Close()
+
+	client := NewAngelClient("test-api-key", "code", "mpin", "secret", ts.URL, ts.Client())
+	client.jwtToken = "fake-jwt"
+
+	_, err := client.GetQuote(context.Background(), "NSE", "Nifty 50", "99926000")
+	require.NoError(t, err)
+	require.NotNil(t, capturedReq)
+
+	required := []string{
+		"X-UserType", "X-SourceID", "X-ClientLocalIP",
+		"X-ClientPublicIP", "X-MACAddress", "X-PrivateKey",
+	}
+	for _, h := range required {
+		assert.NotEmpty(t, capturedReq.Header.Get(h), "missing required header: %s", h)
+	}
+	assert.Equal(t, "test-api-key", capturedReq.Header.Get("X-PrivateKey"))
+	assert.Equal(t, "Bearer fake-jwt", capturedReq.Header.Get("Authorization"))
+}
