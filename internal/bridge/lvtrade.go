@@ -63,6 +63,7 @@ type LVTradeBridge struct {
 	sleepFn       func(time.Duration)
 	audit         *audit.Logger
 	callbackURL   string
+	apiKey        string
 	enabled       bool
 	dryRun        bool
 	log           zerolog.Logger
@@ -96,6 +97,13 @@ func (b *LVTradeBridge) Configure(callbackURL string, enabled, dryRun bool, logg
 	b.enabled = enabled
 	b.dryRun = dryRun
 	b.log = logger
+}
+
+// SetAPIKey sets the shared service key sent as X-API-Key; LVTrade rejects /api/shadow-signal without it.
+func (b *LVTradeBridge) SetAPIKey(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.apiKey = strings.TrimSpace(key)
 }
 
 // Status returns (enabled, dryRun).
@@ -250,6 +258,9 @@ func (b *LVTradeBridge) postPayloadWithRetry(ctx context.Context, payload Outbou
 			return reqErr
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if key := b.currentAPIKey(); key != "" {
+			req.Header.Set("X-API-Key", key)
+		}
 		resp, doErr := b.httpClient.Do(req)
 		if doErr == nil {
 			body, _ := io.ReadAll(resp.Body)
@@ -309,6 +320,9 @@ func (b *LVTradeBridge) SendShadowSignal(ctx context.Context, sig ShadowSignalPa
 			return reqErr
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if key := b.currentAPIKey(); key != "" {
+			req.Header.Set("X-API-Key", key)
+		}
 		resp, doErr := b.httpClient.Do(req)
 		if doErr == nil {
 			body, _ := io.ReadAll(resp.Body)
@@ -352,4 +366,10 @@ func (b *LVTradeBridge) SendShadowSignal(ctx context.Context, sig ShadowSignalPa
 		}, 0)
 	}
 	return lastErr
+}
+
+func (b *LVTradeBridge) currentAPIKey() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.apiKey
 }

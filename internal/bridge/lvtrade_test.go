@@ -142,3 +142,20 @@ func TestLVTradeBridgeSendCandidateCarriesFullLoopFields(t *testing.T) {
 	assert.Equal(t, 1, got.Lots)
 	assert.Equal(t, "options_consensus", got.Strategy)
 }
+
+func TestLVTradeBridgeSendsServiceAPIKey(t *testing.T) {
+	var gotKey string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("X-API-Key")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	br := NewLVTradeBridge(srv.URL, srv.Client(), newMockOutboundStore())
+	br.sleepFn = func(time.Duration) {}
+	br.Configure("http://localhost:8080", true, true, zerolog.Nop())
+	br.SetAPIKey("  shared-secret-key  ")
+	_, err := br.SendCandidate(context.Background(), OutboundRequest{Symbol: "NIFTY", OptionType: "CE", Strike: 25800, EntryPrice: 120})
+	require.NoError(t, err)
+	assert.Equal(t, "shared-secret-key", gotKey)
+}

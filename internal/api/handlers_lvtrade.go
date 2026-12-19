@@ -113,7 +113,7 @@ func (h *LVTradeCallbackHandler) applyCallback(ctx context.Context, req LVTradeC
 			"symbol":    outbound.Symbol,
 			"direction": outbound.Direction,
 			"strategy":  outbound.Strategy,
-			"source":    "lvtrade_live",
+			"source":    "lvtrade_shadow", // LVTrade fills LVHub signals in its paper shadow book, never live
 		}
 		outcome := "loss"
 		if req.PnL > 0 {
