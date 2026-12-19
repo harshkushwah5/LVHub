@@ -54,10 +54,10 @@ func TestResearchManagerConcurrentAndConsensus(t *testing.T) {
 	assert.True(t, cons3.ConsensusReached)
 	assert.Equal(t, "bullish", cons3.Direction)
 	require.NotNil(t, cons3.GateDecision)
-	// No store -> fallback option pricing (1 lot of 75 @ Rs 100, 30% stop = Rs 2,250 risk),
-	// which legitimately exceeds max_risk_per_trade 750. The gate must say so, not approve a fake Rs 500 trade.
+	// No store -> fallback option pricing (1 lot of 75 @ Rs 100). The gate must reject it, not approve a fake trade.
 	assert.False(t, cons3.GateDecision.Approved)
-	assert.Contains(t, strings.Join(cons3.GateDecision.Reasons, " | "), "max_risk_per_trade")
+	// 1 lot of 75 @ Rs 100 = Rs 7,500 > max_per_position 6,500, and a whole lot cannot be split.
+	assert.Contains(t, strings.Join(cons3.GateDecision.Reasons, " | "), "max_per_position")
 	assert.Less(t, cons3.GateDecision.Candidate.PositionSize, 20000.0, "candidate must be priced as an option, never from index spot")
 
 	// 2 agree -> no recommendation

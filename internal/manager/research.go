@@ -235,8 +235,12 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 						if slPct <= 0 {
 							slPct = 0.30
 						}
-						premium, strike, expiry, lotSize := m.resolveOptionPricing(ctx, state.Symbol, optType)
-						_, _ = m.paperTrader.OpenPosition(ctx, storage.OptionsSignal{
+						premium, strike, expiry, lotSize, priced := m.resolveOptionPricing(ctx, state.Symbol, optType, time.Now())
+						if !priced {
+							log.Warn().Str("strategy", fs.Spec.Name).Msg("composer paper entry skipped: no fresh options_signal premium")
+							continue
+						}
+						if _, err := m.paperTrader.OpenPosition(ctx, storage.OptionsSignal{
 							Symbol:     state.Symbol,
 							Direction:  optType,
 							Confidence: fs.Result.Confidence * 100,
@@ -247,7 +251,9 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 							StopLoss:   math.Round(premium*(1.0-slPct)*100) / 100,
 							Reason:     "composer:" + fs.Spec.Name,
 							Context:    map[string]interface{}{"strategy_id": fs.StrategyID, "strategy_name": fs.Spec.Name},
-						})
+						}); err != nil {
+							log.Warn().Err(err).Str("strategy", fs.Spec.Name).Msg("composer paper entry rejected")
+						}
 					}
 				} else if fs.Status == "live" && fs.Result.Direction == cons.Direction {
 					cons.AgreeCount++
@@ -272,15 +278,14 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 				return cons, nil
 			}
 		}
+		now := time.Now()
+		optType := consensusOptionType(cons.Direction)
+		// Only a fresh, unexpired options signal of the SAME option type may price the candidate.
 		var recentOptSig *storage.OptionsSignal
-		paperPositionID := 0
 		if m.store != nil {
-			if sigs, _ := m.store.GetRecentOptionsSignals(ctx, "NIFTY", 1); len(sigs) > 0 {
-				recentOptSig = &sigs[0]
-				if m.paperTrader != nil && recentOptSig.Direction != "WAIT" {
-					if pid, err := m.paperTrader.OpenPosition(ctx, *recentOptSig); err == nil {
-						paperPositionID = pid
-					}
+			if sigs, err := m.store.GetRecentOptionsSignals(ctx, "NIFTY", 1); err == nil && len(sigs) > 0 {
+				if sig, ok := usableOptionsSignal(sigs[0], optType, now, false); ok {
+					recentOptSig = &sig
 				}
 			}
 		}
@@ -295,19 +300,38 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 		var fbPremium, fbStrike float64
 		var fbExpiry time.Time
 		var fbLot int
-		if recentOptSig == nil || recentOptSig.Premium <= 0 {
-			fbPremium, fbStrike, fbExpiry, fbLot = m.resolveOptionPricing(ctx, "NIFTY", cons.Direction)
-			if fbPremium == defaultFallbackPremium && fbLot == defaultFallbackLotSize {
-				log.Warn().Str("direction", cons.Direction).Msg("consensus candidate using fallback premium; no options_signal available")
+		priced := recentOptSig != nil
+		if recentOptSig == nil {
+			fbPremium, fbStrike, fbExpiry, fbLot, priced = m.resolveOptionPricing(ctx, "NIFTY", optType, now)
+			if !priced {
+				log.Warn().Str("direction", cons.Direction).Msg("consensus candidate using fallback premium; no fresh options_signal available")
 			}
 		}
 		cand := buildConsensusCandidate(cons.Direction, cons.AvgConfidence, recentOptSig, fbPremium, fbLot)
-		dec := m.gate.Evaluate(cand, dailyLoss, 0)
+		dec := m.gate.Evaluate(cand, dailyLoss, m.activePaperPositions())
 		cons.GateDecision = &dec
-		if dec.Approved && m.bridge != nil && m.lvTradeBridgeEnabled {
-			req := buildOutboundRequest(dec.Candidate, cons.Direction, recentOptSig, fbStrike, fbExpiry, paperPositionID)
-			if id, err := m.bridge.SendCandidate(ctx, req); err != nil {
-				log.Error().Err(err).Int("lvhub_signal_id", id).Str("direction", cons.Direction).Msg("lvtrade bridge send failed")
+		if !dec.Approved {
+			log.Info().Strs("reasons", dec.Reasons).Str("direction", cons.Direction).Msg("consensus candidate rejected by gate")
+		}
+		if dec.Approved && !priced {
+			// A placeholder premium is not a tradable price: no paper entry, nothing sent to LVTrade.
+			log.Warn().Str("direction", cons.Direction).Msg("gate approved a fallback-priced candidate; skipping paper entry and bridge")
+		}
+		if dec.Approved && priced {
+			// Paper position opens only AFTER the gate approves, at the gate-approved price.
+			paperPositionID := 0
+			if m.paperTrader != nil && recentOptSig != nil {
+				if pid, err := m.paperTrader.OpenPosition(ctx, *recentOptSig); err == nil {
+					paperPositionID = pid
+				} else {
+					log.Warn().Err(err).Msg("paper entry rejected after gate approval")
+				}
+			}
+			if m.bridge != nil && m.lvTradeBridgeEnabled {
+				req := buildOutboundRequest(dec.Candidate, cons.Direction, recentOptSig, fbStrike, fbExpiry, paperPositionID)
+				if id, err := m.bridge.SendCandidate(ctx, req); err != nil {
+					log.Error().Err(err).Int("lvhub_signal_id", id).Str("direction", cons.Direction).Msg("lvtrade bridge send failed")
+				}
 			}
 		}
 	}
@@ -398,29 +422,95 @@ func buildConsensusCandidate(direction string, confidence float64, sig *storage.
 		Qty:          qty,
 		PositionSize: math.Round(entryPx*float64(qty)*100) / 100,
 		Confidence:   confidence,
+		LotSize:      qty,
 	}
 }
 
-func (m *ResearchManager) resolveOptionPricing(ctx context.Context, symbol, optType string) (premium, strike float64, expiry time.Time, lotSize int) {
+// resolveOptionPricing returns pricing from the newest fresh, unexpired options signal that matches optType
+// (CE/PE; WAIT signals are accepted for their ATM premium). priced=false means only placeholder values
+// were available and must not be traded.
+func (m *ResearchManager) resolveOptionPricing(ctx context.Context, symbol, optType string, now time.Time) (premium, strike float64, expiry time.Time, lotSize int, priced bool) {
 	premium = defaultFallbackPremium
 	lotSize = defaultFallbackLotSize
 	if m.store == nil {
 		return
 	}
 	if sigs, err := m.store.GetRecentOptionsSignals(ctx, symbol, 5); err == nil {
-		for _, s := range sigs {
-			if s.Premium > 0 && (optType == "" || s.Direction == optType || s.Direction == "WAIT") {
-				premium = s.Premium
-				strike = s.Strike
-				expiry = s.Expiry
-				if s.LotSize > 0 {
-					lotSize = s.LotSize
-				}
-				return
+		for _, raw := range sigs {
+			s, ok := usableOptionsSignal(raw, optType, now, true)
+			if !ok {
+				continue
 			}
+			premium = s.Premium
+			strike = s.Strike
+			expiry = s.Expiry
+			if s.LotSize > 0 {
+				lotSize = s.LotSize
+			}
+			priced = true
+			return
 		}
 	}
 	return
+}
+
+// maxOptionsSignalAge bounds how old an options_signal may be and still price a trade (data freshness, not strategy).
+const maxOptionsSignalAge = 30 * time.Minute
+
+var istZone = time.FixedZone("IST", 5*3600+1800)
+
+// consensusOptionType maps consensus direction to the option to buy.
+func consensusOptionType(direction string) string {
+	switch strings.ToLower(direction) {
+	case "bullish":
+		return "CE"
+	case "bearish":
+		return "PE"
+	}
+	return ""
+}
+
+// usableOptionsSignal reports whether an options signal can price a trade now. It must be priced, at most
+// maxOptionsSignalAge old, not expired, and CE/PE matching want (WAIT only when allowWait). An unknown
+// expiry (NULL stored as 1970-01-01) is cleared so downstream picks the nearest live expiry.
+func usableOptionsSignal(s storage.OptionsSignal, want string, now time.Time, allowWait bool) (storage.OptionsSignal, bool) {
+	if s.Premium <= 0 {
+		return s, false
+	}
+	if s.CreatedAt.IsZero() || now.Sub(s.CreatedAt) > maxOptionsSignalAge {
+		return s, false
+	}
+	switch s.Direction {
+	case "CE", "PE":
+		if want != "" && s.Direction != want {
+			return s, false
+		}
+	case "WAIT":
+		if !allowWait {
+			return s, false
+		}
+	default:
+		return s, false
+	}
+	if s.Expiry.Year() <= 1970 {
+		s.Expiry = time.Time{}
+	} else {
+		today := now.In(istZone)
+		todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+		exp := time.Date(s.Expiry.Year(), s.Expiry.Month(), s.Expiry.Day(), 0, 0, 0, 0, time.UTC)
+		if exp.Before(todayDate) {
+			return s, false
+		}
+	}
+	return s, true
+}
+
+// activePaperPositions is the live open-position count the gate must see (was hard-coded 0).
+func (m *ResearchManager) activePaperPositions() int {
+	if m.paperTrader == nil {
+		return 0
+	}
+	return len(m.paperTrader.GetOpenPositions())
 }
 
 func (m *ResearchManager) resolveLiveSpot(ctx context.Context, symbol string, reports []*agents.AgentReport) float64 {
