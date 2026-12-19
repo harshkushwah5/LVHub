@@ -348,7 +348,7 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 // Fallback option pricing used only when no options_signal has been stored yet.
 const (
 	defaultFallbackPremium = 100.0
-	defaultFallbackLotSize = 75
+	defaultFallbackLotSize = 65 // NIFTY lot size per the Angel scrip master
 )
 
 // buildOutboundRequest maps an approved gate candidate to the LVTrade full-loop request.

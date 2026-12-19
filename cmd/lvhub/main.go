@@ -198,11 +198,14 @@ func main() {
 	openaiClient := clients.NewOpenAIClient(cfg.OpenAIAPIKey, cfg.OpenAIModel, cfg.OpenAIBaseURL, nil)
 	tgClient := clients.NewTelegramClient(cfg.TelegramBotToken, "", nil)
 
+	optionsAgent := agents.NewOptionsChainAgent(angelClient, store, nil)
+	// Strike selection must fit the same per-trade limits the release gate enforces.
+	optionsAgent.SetRiskBudget(cfg.Risk.MaxRiskPerTrade, cfg.Risk.MaxPerPosition)
 	agentList := []agents.Agent{
 		agents.NewMarketTrendAgent(angelClient, store),
 		agents.NewNewsSentimentAgent(tavilyClient, openaiClient, store),
 		agents.NewStrategyTesterAgent(angelClient, store, cfg.Strategies, "NIFTY"),
-		agents.NewOptionsChainAgent(angelClient, store, nil),
+		optionsAgent,
 	}
 
 	auditLogger := audit.NewLogger(store.Pool, log.Logger)

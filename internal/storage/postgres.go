@@ -320,14 +320,19 @@ func (s *Store) InsertOptionsSnapshot(ctx context.Context, row OptionsSnapshotRo
 	if lotSize <= 0 {
 		lotSize = 75
 	}
+	// One cycle's rows must share one captured_at, or GetLatestOptionsSnapshot (MAX(captured_at)) returns a single row.
+	var capturedAt any
+	if !row.CapturedAt.IsZero() {
+		capturedAt = row.CapturedAt
+	}
 	var id int64
 	err := s.Pool.QueryRow(
 		ctx,
 		`INSERT INTO options_chain_snapshots
-		 (symbol, expiry, strike, option_type, oi, volume, iv, ltp, change_oi, bid, ask, spread_pct, lot_size, token)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+		 (symbol, expiry, strike, option_type, oi, volume, iv, ltp, change_oi, bid, ask, spread_pct, lot_size, token, captured_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15::timestamptz, NOW())) RETURNING id`,
 		row.Symbol, row.Expiry, row.Strike, row.OptionType, row.OI, row.Volume, row.IV, row.LTP, row.ChangeOI,
-		row.Bid, row.Ask, row.SpreadPct, lotSize, row.Token,
+		row.Bid, row.Ask, row.SpreadPct, lotSize, row.Token, capturedAt,
 	).Scan(&id)
 	return id, err
 }

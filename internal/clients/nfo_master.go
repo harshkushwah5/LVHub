@@ -25,11 +25,13 @@ type NFOTokenMeta struct {
 	Expiry     string  `json:"expiry"` // YYYY-MM-DD
 	Strike     float64 `json:"strike"`
 	OptionType string  `json:"option_type"` // CE or PE
+	LotSize    int     `json:"lot_size"`    // contract lot size from the scrip master; 0 = unknown
 }
 
 // NFOMaster caches NFO OPTIDX contracts for NIFTY and BANKNIFTY.
 type NFOMaster struct {
 	cachePath string
+	url       string
 	mu        sync.Mutex
 	entries   []NFOTokenMeta
 	loadedAt  time.Time
@@ -40,7 +42,35 @@ func NewNFOMaster(cachePath string) *NFOMaster {
 	if cachePath == "" {
 		cachePath = filepath.Join("data", "nfo_scrip_master.json")
 	}
-	return &NFOMaster{cachePath: cachePath}
+	return &NFOMaster{cachePath: cachePath, url: angelScripMasterURL}
+}
+
+// flexInt decodes a JSON number or a numeric string ("65"), as the scrip master stores lotsize as a string.
+type flexInt int
+
+func (f *flexInt) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		*f = 0
+		return nil
+	}
+	*f = flexInt(int(v))
+	return nil
+}
+
+// cacheIsStale reports a cache written before lot sizes were stored (any entry with LotSize == 0).
+func cacheIsStale(entries []NFOTokenMeta) bool {
+	for _, e := range entries {
+		if e.LotSize <= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *NFOMaster) ensureLoaded(ctx context.Context) error {
@@ -54,7 +84,8 @@ func (m *NFOMaster) ensureLoaded(ctx context.Context) error {
 	if info, err := os.Stat(m.cachePath); err == nil && time.Since(info.ModTime()) < 12*time.Hour {
 		if raw, rErr := os.ReadFile(m.cachePath); rErr == nil {
 			var cached []NFOTokenMeta
-			if json.Unmarshal(raw, &cached) == nil && len(cached) > 0 {
+			// A cache without lot sizes is stale: fall through and reload from the master.
+			if json.Unmarshal(raw, &cached) == nil && len(cached) > 0 && !cacheIsStale(cached) {
 				m.entries = cached
 				m.loadedAt = info.ModTime()
 				return nil
@@ -62,7 +93,11 @@ func (m *NFOMaster) ensureLoaded(ctx context.Context) error {
 		}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, angelScripMasterURL, nil)
+	url := m.url
+	if url == "" {
+		url = angelScripMasterURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
@@ -77,13 +112,14 @@ func (m *NFOMaster) ensureLoaded(ctx context.Context) error {
 	}
 
 	var rawEntries []struct {
-		Token          string `json:"token"`
-		Symbol         string `json:"symbol"`
-		Name           string `json:"name"`
-		Expiry         string `json:"expiry"`
-		Strike         string `json:"strike"`
-		InstrumentType string `json:"instrumenttype"`
-		ExchSeg        string `json:"exch_seg"`
+		Token          string  `json:"token"`
+		Symbol         string  `json:"symbol"`
+		Name           string  `json:"name"`
+		Expiry         string  `json:"expiry"`
+		Strike         string  `json:"strike"`
+		InstrumentType string  `json:"instrumenttype"`
+		ExchSeg        string  `json:"exch_seg"`
+		LotSize        flexInt `json:"lotsize"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&rawEntries); err != nil {
 		return err
@@ -124,6 +160,7 @@ func (m *NFOMaster) ensureLoaded(ctx context.Context) error {
 			Expiry:     expTime.Format("2006-01-02"),
 			Strike:     strikeVal,
 			OptionType: optType,
+			LotSize:    int(r.LotSize),
 		})
 	}
 	if len(filtered) == 0 {
@@ -206,4 +243,30 @@ func (m *NFOMaster) GetATMOptionTokens(ctx context.Context, symbol string, spot 
 		tokens = append(tokens, byStrike[s]...)
 	}
 	return nearestExp, tokens
+}
+
+// LotSize returns the lot size of symbol's nearest unexpired contract from the scrip master, or 0 if unknown.
+func (m *NFOMaster) LotSize(ctx context.Context, symbol string) int {
+	if err := m.ensureLoaded(ctx); err != nil {
+		return 0
+	}
+	ist := time.FixedZone("IST", 5*3600+30*60)
+	today := time.Now().In(ist).Format("2006-01-02")
+
+	m.mu.Lock()
+	entries := m.entries
+	m.mu.Unlock()
+
+	nearestExp := ""
+	lot := 0
+	for _, e := range entries {
+		if e.Name != symbol || e.Expiry < today || e.LotSize <= 0 {
+			continue
+		}
+		if nearestExp == "" || e.Expiry < nearestExp {
+			nearestExp = e.Expiry
+			lot = e.LotSize
+		}
+	}
+	return lot
 }

@@ -95,11 +95,23 @@ func TestOptionsChainScoringKnownInputs(t *testing.T) {
 	}
 	assert.Equal(t, 24500.0, ComputeMaxPain(quotes))
 
-	an := AnalyzeOptionsChain("NIFTY", 24450.0, quotes, nil, []float64{1.2, 0.8}, []float64{18, 20, 22})
+	now := time.Date(2026, 12, 21, 4, 30, 0, 0, time.UTC)   // 10:00 IST
+	expiry := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC) // 8 days out: max pain not scored
+	an := AnalyzeOptionsChain("NIFTY", 24450.0, expiry, now, quotes, nil, []float64{1.2, 0.8}, []float64{18, 20, 22})
 	assert.Equal(t, 24600.0, an.MaxCallOIStrike)
 	assert.Equal(t, 24400.0, an.MaxPutOIStrike)
-	assert.Equal(t, "bullish", an.Direction)
-	assert.Greater(t, an.Confidence, 0.2)
+	// Old rules scored 0.55 bullish here (+0.15 call wall above, +0.15 put wall below, +0.10 PCR rising,
+	// +0.15 max pain above spot). New rules:
+	//   walls: roomUp = 24600-24450 = 150, roomDown = 24450-24400 = 50, skew = 100/200 = 0.5 -> +0.15*0.5 = +0.075
+	//   PCR 1000/1100 = 0.909 -> 0; trend 0.909 > oldest 0.8 + 0.05 -> rising +0.10
+	//   no previous snapshot -> no OI flow; max pain 24500 but expiry 8 days away -> 0
+	//   score = 0.075 + 0.10 = 0.175 -> neutral (needs > 0.2)
+	assert.InDelta(t, 0.5, an.WallSkew, 1e-9)
+	assert.InDelta(t, 0.175, an.Score, 1e-9)
+	assert.Equal(t, "neutral", an.Direction)
+	assert.InDelta(t, 0.175, an.Confidence, 1e-9)
+	assert.Equal(t, 24500.0, an.MaxPain)
+	assert.False(t, an.MaxPainActive)
 }
 
 type mockNewsProvider struct{}
