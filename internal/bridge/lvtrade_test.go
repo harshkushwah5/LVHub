@@ -113,3 +113,32 @@ func TestLVTradeBridgeSendSignalModesAndOutboundPersistence(t *testing.T) {
 	assert.Equal(t, 2, id3)
 	assert.Equal(t, "timeout", st.statuses[id3])
 }
+
+func TestLVTradeBridgeSendCandidateCarriesFullLoopFields(t *testing.T) {
+	var got OutboundSignal
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	st := newMockOutboundStore()
+	br := NewLVTradeBridge(srv.URL, srv.Client(), st)
+	br.sleepFn = func(time.Duration) {}
+	br.Configure("http://localhost:8080", true, true, zerolog.Nop())
+
+	id, err := br.SendCandidate(context.Background(), OutboundRequest{
+		Symbol: "NIFTY", Direction: "bullish", OptionType: "CE", Strike: 25800,
+		Expiry: time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), EntryPrice: 120, StopLoss: 84, Target: 168, Confidence: 0.8,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, id)
+	assert.Equal(t, 1, got.LVHubSignalID)
+	assert.Equal(t, "http://localhost:8080", got.CallbackURL)
+	assert.NotEmpty(t, got.IdempotencyKey)
+	assert.True(t, got.DryRun, "dry_run flag must be forwarded")
+	assert.Equal(t, "CE", got.OptionType)
+	assert.Equal(t, "2026-12-23", got.Expiry)
+	assert.Equal(t, 1, got.Lots)
+	assert.Equal(t, "options_consensus", got.Strategy)
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -272,11 +273,14 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 			}
 		}
 		var recentOptSig *storage.OptionsSignal
+		paperPositionID := 0
 		if m.store != nil {
 			if sigs, _ := m.store.GetRecentOptionsSignals(ctx, "NIFTY", 1); len(sigs) > 0 {
 				recentOptSig = &sigs[0]
 				if m.paperTrader != nil && recentOptSig.Direction != "WAIT" {
-					_, _ = m.paperTrader.OpenPosition(ctx, *recentOptSig)
+					if pid, err := m.paperTrader.OpenPosition(ctx, *recentOptSig); err == nil {
+						paperPositionID = pid
+					}
 				}
 			}
 		}
@@ -288,10 +292,11 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 		}
 		// The gate candidate is an OPTION trade: its entry price must be an option premium,
 		// never the index spot (spot ~25,000 x 25 lots = Rs 6L position -> gate rejects every cycle).
-		var fbPremium float64
+		var fbPremium, fbStrike float64
+		var fbExpiry time.Time
 		var fbLot int
 		if recentOptSig == nil || recentOptSig.Premium <= 0 {
-			fbPremium, _, _, fbLot = m.resolveOptionPricing(ctx, "NIFTY", cons.Direction)
+			fbPremium, fbStrike, fbExpiry, fbLot = m.resolveOptionPricing(ctx, "NIFTY", cons.Direction)
 			if fbPremium == defaultFallbackPremium && fbLot == defaultFallbackLotSize {
 				log.Warn().Str("direction", cons.Direction).Msg("consensus candidate using fallback premium; no options_signal available")
 			}
@@ -300,15 +305,10 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 		dec := m.gate.Evaluate(cand, dailyLoss, 0)
 		cons.GateDecision = &dec
 		if dec.Approved && m.bridge != nil && m.lvTradeBridgeEnabled {
-			_ = m.bridge.SendShadowSignal(ctx, bridge.ShadowSignalPayload{
-				Symbol:     dec.Candidate.Symbol,
-				Direction:  dec.Candidate.Direction,
-				Strategy:   dec.Candidate.Strategy,
-				EntryPrice: dec.Candidate.EntryPrice,
-				StopLoss:   dec.Candidate.StopLoss,
-				Target:     dec.Candidate.Target,
-				Confidence: dec.Candidate.Confidence,
-			})
+			req := buildOutboundRequest(dec.Candidate, cons.Direction, recentOptSig, fbStrike, fbExpiry, paperPositionID)
+			if id, err := m.bridge.SendCandidate(ctx, req); err != nil {
+				log.Error().Err(err).Int("lvhub_signal_id", id).Str("direction", cons.Direction).Msg("lvtrade bridge send failed")
+			}
 		}
 	}
 
@@ -326,6 +326,43 @@ const (
 	defaultFallbackPremium = 100.0
 	defaultFallbackLotSize = 75
 )
+
+// buildOutboundRequest maps an approved gate candidate to the LVTrade full-loop request.
+// The option type comes from the options signal (CE/PE) when available, else from the consensus direction.
+// Strike/expiry are only attached when they belong to the same option type, so LVTrade never shadows a wrong contract.
+func buildOutboundRequest(c gate.SignalCandidate, consDirection string, sig *storage.OptionsSignal, fbStrike float64, fbExpiry time.Time, paperPositionID int) bridge.OutboundRequest {
+	optType := ""
+	switch strings.ToLower(consDirection) {
+	case "bullish":
+		optType = "CE"
+	case "bearish":
+		optType = "PE"
+	}
+	req := bridge.OutboundRequest{
+		SourcePaperPositionID: paperPositionID,
+		Symbol:                c.Symbol,
+		Direction:             c.Direction,
+		Strategy:              c.Strategy,
+		OptionType:            optType,
+		EntryPrice:            c.EntryPrice,
+		StopLoss:              c.StopLoss,
+		Target:                c.Target,
+		Lots:                  1,
+		Confidence:            c.Confidence,
+	}
+	if sig != nil && sig.Premium > 0 && (sig.Direction == "CE" || sig.Direction == "PE") {
+		req.SourceOptionsSignalID = sig.ID
+		if optType == "" || optType == sig.Direction {
+			req.OptionType = sig.Direction
+			req.Strike = sig.Strike
+			req.Expiry = sig.Expiry
+		}
+	} else if fbStrike > 0 {
+		req.Strike = fbStrike
+		req.Expiry = fbExpiry
+	}
+	return req
+}
 
 // buildConsensusCandidate constructs the risk-gate candidate for a consensus signal.
 // Pricing priority: the most recent options signal's premium/lot size, else the supplied

@@ -35,6 +35,9 @@ type OutboundSignal struct {
 	EntryPrice     float64 `json:"entry_price"`
 	StopLoss       float64 `json:"stop_loss"`
 	Target         float64 `json:"target"`
+	OptionType     string  `json:"option_type,omitempty"`
+	Strike         float64 `json:"strike,omitempty"`
+	Expiry         string  `json:"expiry,omitempty"`
 	Lots           int     `json:"lots"`
 	Confidence     float64 `json:"confidence"`
 	DryRun         bool    `json:"dry_run"`
@@ -116,8 +119,46 @@ func (b *LVTradeBridge) SetDryRun(dryRun bool) {
 	b.dryRun = dryRun
 }
 
+// OutboundRequest describes one approved trade candidate to forward to LVTrade.
+// Strike/Expiry/OptionType let LVTrade resolve the exact NFO contract for its shadow book.
+type OutboundRequest struct {
+	SourceOptionsSignalID int
+	SourcePaperPositionID int
+	Symbol                string
+	Direction             string
+	Strategy              string
+	OptionType            string
+	Strike                float64
+	Expiry                time.Time
+	EntryPrice            float64
+	StopLoss              float64
+	Target                float64
+	Lots                  int
+	Confidence            float64
+}
+
 // SendSignal persists an outbound record to lvtrade_outbound and POSTs OutboundSignal with retries.
 func (b *LVTradeBridge) SendSignal(ctx context.Context, sig storage.OptionsSignal, paperPositionID int) (int, error) {
+	return b.SendCandidate(ctx, OutboundRequest{
+		SourceOptionsSignalID: sig.ID,
+		SourcePaperPositionID: paperPositionID,
+		Symbol:                sig.Symbol,
+		Direction:             sig.Direction,
+		Strategy:              "options_consensus",
+		OptionType:            sig.Direction,
+		Strike:                sig.Strike,
+		Expiry:                sig.Expiry,
+		EntryPrice:            sig.Premium,
+		StopLoss:              sig.StopLoss,
+		Target:                sig.Premium + 2*(sig.Premium-sig.StopLoss),
+		Lots:                  1,
+		Confidence:            sig.Confidence,
+	})
+}
+
+// SendCandidate is the full-loop send: it records the outbound row, then POSTs a payload that carries
+// lvhub_signal_id, callback_url, idempotency_key and the current dry_run flag. Returns (0, nil) when disabled.
+func (b *LVTradeBridge) SendCandidate(ctx context.Context, req OutboundRequest) (int, error) {
 	b.mu.Lock()
 	enabled := b.enabled
 	dryRun := b.dryRun
@@ -125,22 +166,27 @@ func (b *LVTradeBridge) SendSignal(ctx context.Context, sig storage.OptionsSigna
 	b.mu.Unlock()
 
 	if !enabled {
-		b.log.Info().Int("options_signal_id", sig.ID).Msg("bridge disabled, signal not sent to LVTrade")
+		b.log.Info().Str("symbol", req.Symbol).Msg("bridge disabled, signal not sent to LVTrade")
 		return 0, nil
 	}
+	if req.Lots <= 0 {
+		req.Lots = 1
+	}
+	if req.Strategy == "" {
+		req.Strategy = "options_consensus"
+	}
 
-	target := sig.Premium + 2*(sig.Premium-sig.StopLoss)
 	outbound := storage.LVTradeOutbound{
-		SourceOptionsSignalID: sig.ID,
-		SourcePaperPositionID: paperPositionID,
-		Symbol:                sig.Symbol,
-		Direction:             sig.Direction,
-		Strategy:              "options_consensus",
-		EntryPrice:            sig.Premium,
-		StopLoss:              sig.StopLoss,
-		Target:                target,
-		Confidence:            sig.Confidence,
-		LotsSent:              1,
+		SourceOptionsSignalID: req.SourceOptionsSignalID,
+		SourcePaperPositionID: req.SourcePaperPositionID,
+		Symbol:                req.Symbol,
+		Direction:             req.Direction,
+		Strategy:              req.Strategy,
+		EntryPrice:            req.EntryPrice,
+		StopLoss:              req.StopLoss,
+		Target:                req.Target,
+		Confidence:            req.Confidence,
+		LotsSent:              req.Lots,
 	}
 
 	lvhubSignalID := 1
@@ -148,30 +194,36 @@ func (b *LVTradeBridge) SendSignal(ctx context.Context, sig storage.OptionsSigna
 		var err error
 		lvhubSignalID, err = b.store.InsertOutboundSignal(ctx, outbound)
 		if err != nil {
+			b.log.Error().Err(err).Str("symbol", req.Symbol).Msg("lvtrade outbound insert failed")
 			return 0, err
 		}
 	}
 
-	idemKey := fmt.Sprintf("lvhub-%d-%d", lvhubSignalID, time.Now().UnixNano())
 	payload := OutboundSignal{
 		LVHubSignalID:  lvhubSignalID,
 		CallbackURL:    cbURL,
-		IdempotencyKey: idemKey,
-		Symbol:         sig.Symbol,
-		Direction:      sig.Direction,
-		Strategy:       "options_consensus",
-		EntryPrice:     sig.Premium,
-		StopLoss:       sig.StopLoss,
-		Target:         target,
-		Lots:           1,
-		Confidence:     sig.Confidence,
+		IdempotencyKey: fmt.Sprintf("lvhub-%d-%d", lvhubSignalID, time.Now().UnixNano()),
+		Symbol:         req.Symbol,
+		Direction:      req.Direction,
+		Strategy:       req.Strategy,
+		OptionType:     req.OptionType,
+		Strike:         req.Strike,
+		EntryPrice:     req.EntryPrice,
+		StopLoss:       req.StopLoss,
+		Target:         req.Target,
+		Lots:           req.Lots,
+		Confidence:     req.Confidence,
 		DryRun:         dryRun,
+	}
+	if !req.Expiry.IsZero() {
+		payload.Expiry = req.Expiry.Format("2006-01-02")
 	}
 
 	if err := b.postPayloadWithRetry(ctx, payload); err != nil {
 		if b.store != nil {
 			_ = b.store.UpdateOutboundStatus(ctx, lvhubSignalID, "timeout", "", err.Error())
 		}
+		b.log.Error().Err(err).Int("lvhub_signal_id", lvhubSignalID).Str("symbol", req.Symbol).Msg("send to lvtrade failed")
 		return lvhubSignalID, err
 	}
 
@@ -224,6 +276,9 @@ func (b *LVTradeBridge) AttachAudit(al *audit.Logger) {
 }
 
 // SendShadowSignal POSTs {LVTRADE_BASE_URL}/api/shadow-signal with 3 retries (1s/2s/4s backoff) and logs to DB.
+//
+// Deprecated: this legacy payload has no lvhub_signal_id, callback_url, idempotency_key or dry_run,
+// so LVTrade rejects it with HTTP 400. Use SendCandidate (full loop) instead.
 func (b *LVTradeBridge) SendShadowSignal(ctx context.Context, sig ShadowSignalPayload) error {
 	if sig.SignalID > 0 {
 		b.mu.Lock()
