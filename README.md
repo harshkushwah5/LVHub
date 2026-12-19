@@ -1,139 +1,136 @@
-# LVHub — Multi-Agent Research System (`v0.3.0`)
+# LVHub
 
-LVHub is an autonomous multi-agent market research, backtesting, and execution-feedback system built for **LVTrade**. It collects real NSE market data and news, runs technical trend and sentiment analysis, evaluates strategies, tracks paper-trading feedback in read-only mode, validates outputs through a Release Gate, and delivers briefs via Telegram and a web dashboard.
+LVHub is the research and signal hub for **LVTrade**. It is a single Go service (`lvhub`) that pulls NSE market data from Angel One, scores news, runs a multi-agent research cycle, sizes every candidate through a release gate, keeps its own paper book, and can pass approved signals to LVTrade's paper shadow book.
 
----
+The original Python version lives in [`python-legacy/`](python-legacy/). It is kept for reference and still has its tests run in CI, but it is not what runs.
 
-## Architecture Overview
-
-```text
-Angel One SmartAPI ──► Data Pipeline ──► MarketTrendAgentV2 ──┐
-Tavily Search API  ──► Data Pipeline ──► NewsSentimentAgentV2 ┼─► ResearchManagerV2 ─► ReleaseGateV2 ─► Telegram / UI
-LVTrade trades.db  ──► TradeReader (RO) ─► Feedback & Portfolio┘         ▲
-                                                                   StrategyAgentV2 (Weekly Backtest)
-```
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full component, data-flow, agent-interaction, and database schema diagrams.
+> **Paper only.** Live trading stays locked: `ALLOW_LIVE=false`, and LVTrade receives LVHub signals only in its paper shadow book.
 
 ---
 
-## Quick Start (Local)
+## Layout
+
+| Path | What it holds |
+| :--- | :--- |
+| `cmd/lvhub/` | The `lvhub` binary (`serve`, `run`, `migrate`, `backfill`) |
+| `internal/manager/` | Research cycle: agent consensus, option pricing, gate, paper entry, bridge |
+| `internal/gate/` | Release gate (capital, per-position, risk-per-trade, daily-loss, position limits) |
+| `internal/bridge/` | LVTrade bridge: outbound signals and inbound callbacks |
+| `internal/api/` | Fiber HTTP API and dashboard (`internal/api/static`) |
+| `internal/storage/` | PostgreSQL storage and migrations |
+| `internal/composer/`, `internal/learning/` | Strategy composer and learning loop |
+| `internal/paper/`, `internal/risk/`, `internal/exit/` | Paper trader, risk manager, smart exits |
+| `config.yaml` | Non-secret settings: risk limits, server port, realtime feeds |
+| `.env` | Secrets (gitignored). Start from `.env.example` |
+| `python-legacy/` | Old Python implementation and its tests |
+| `deploy/`, `scripts/` | Server setup, systemd, backups, Windows Task Scheduler setup |
+
+---
+
+## Quick start (local)
+
+Needs Go (version from `go.mod`) and PostgreSQL.
 
 ```bash
 git clone https://github.com/harshkushwah5/LVHub.git
 cd LVHub
-python -m venv .venv
-.venv\Scripts\activate      # Windows (or source .venv/bin/activate on Linux/macOS)
-pip install -r requirements.txt
-copy .env.example .env      # Fill in API keys
-uvicorn src.api.app:app --reload --port 8000
+cp .env.example .env            # fill in DATABASE_URL and API keys
+go build -o bin/lvhub ./cmd/lvhub
+./bin/lvhub migrate             # create / update the database schema
+./bin/lvhub serve               # API + dashboard on http://localhost:8080
 ```
 
-Open the dashboard at `http://127.0.0.1:8000/`.
+On Windows, build with `go build -o bin\lvhub.exe .\cmd\lvhub`. The `LVHub-Serve` Task Scheduler task runs `bin\lvhub.exe serve` and appends to `logs\lvhub-scheduler.log`; `scripts/setup_scheduler.ps1` creates it.
+
+### Commands
+
+| Command | What it does |
+| :--- | :--- |
+| `lvhub serve` | Starts realtime feeds, smart exits, report scheduler, Telegram bot and the API on `server.port` (8080) |
+| `lvhub run` | Runs one research cycle and prints the consensus and gate decision as JSON |
+| `lvhub migrate` | Applies database migrations |
+| `lvhub backfill -type candles\|bhavcopy\|vix\|sector\|iv-compute\|all\|lvtrade-import` | Historical backfill (`-symbol`, `-tf`, `-from`, `-to`, `-lvtrade-path`) |
+
+Health check: `GET http://localhost:8080/api/health` returns `{"status":"healthy","postgres_ok":true,...}`.
 
 ---
 
-## CLI Commands Reference
+## Configuration
+
+`.env` holds secrets and is never committed. The keys are listed in `.env.example`. The main ones:
+
+| Key | Purpose |
+| :--- | :--- |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_MPIN`, `ANGEL_TOTP_SECRET` | Angel One SmartAPI market data |
+| `TAVILY_API_KEY` | News search |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` | LLM for sentiment and synthesis (any OpenAI-compatible API) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_ALLOWED_CHAT_IDS` | Telegram briefs and commands |
+| `LVHUB_SERVICE_API_KEY` | Shared key between LVHub and LVTrade. LVHub sends it as `X-API-Key`; LVTrade rejects `/api/shadow-signal` without it |
+| `LVTRADE_BASE_URL`, `LVTRADE_CALLBACK_URL` | Where LVTrade listens, and where it calls back |
+| `LVTRADE_BRIDGE_ENABLED`, `LVTRADE_BRIDGE_DRY_RUN` | Bridge switches. With `DRY_RUN=false`, signals reach LVTrade's paper shadow book |
+| `ALLOW_LIVE` | Must stay `false` |
+| `APP_ENV` | `development` or `production` |
+
+Risk limits live in `config.yaml` under `risk:` (`max_capital`, `max_per_position`, `max_positions`, `max_risk_per_trade`, `daily_loss_limit`). The release gate enforces them on every candidate; options are sized in whole lots, and a candidate whose single lot breaks a limit is rejected.
+
+More detail: [docs/CONFIGURATION.md](docs/CONFIGURATION.md), [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md), [docs/security.md](docs/security.md). Some of these docs still describe the Python version.
+
+---
+
+## API
+
+All routes are under `/api`. A few useful ones:
+
+| Method | Route | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Service and database health |
+| `GET` | `/api/signals` | Recent signals |
+| `GET` | `/api/options/signals` | Recent options signals |
+| `GET` | `/api/paper/positions`, `/api/paper/pnl` | Paper book |
+| `GET` | `/api/risk/state` | Risk manager state |
+| `GET` | `/api/bridge/status` | LVTrade bridge state; `/api/bridge/outbound`, `/api/bridge/callbacks` for history |
+| `POST` | `/api/lvtrade/callback` | Fill / close callbacks from LVTrade (needs `X-API-Key`) |
+| `GET` | `/api/composer/leaderboard` | Strategy composer leaderboard |
+| `GET` | `/api/reports/daily`, `/api/reports/weekly` | Reports |
+| `GET` | `/api/events/stream` | Server-sent events |
+
+See `internal/api/` for the full list.
+
+---
+
+## Tests and CI
 
 ```bash
-# Run full daily research pipeline (Data -> Trend -> Sentiment -> Feedback -> Gate)
-python -m src.cli run
-
-# View latest Daily Brief or Release Gate status
-python -m src.cli brief
-python -m src.cli gate status
-
-# Technical trend analysis (single symbol or all indices + sector rotation)
-python -m src.cli trend --symbol NIFTY
-python -m src.cli trend --all
-
-# News sentiment analysis
-python -m src.cli sentiment --verbose
-
-# Strategy backtesting
-python -m src.cli backtest --strategy ema_crossover --symbol NIFTY
-
-# Watchlist management
-python -m src.cli watchlist
-python -m src.cli watchlist add RELIANCE --token 2885 --sector ENERGY --reason "High ATR"
-python -m src.cli watchlist remove RELIANCE
-
-# System health & scheduler
-python -m src.cli dashboard
-python -m src.cli status
+go vet ./...
+go test ./...
 ```
 
----
+CI (`.github/workflows/ci.yml`) runs three jobs: `go-test` (vet + tests), `test` (ruff + pytest on `python-legacy/`) and `docker-build` (after both pass). `.github/workflows/security.yml` runs `govulncheck`.
 
-## API Endpoints Reference
+To run the legacy Python checks locally:
 
-| Method | Endpoint | Description | Sample Response |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/` | Single-page HTML Dashboard | `200 text/html` |
-| `GET` | `/api/health` | Overall system health & agents | `{"status": "healthy", "agents": [...]}` |
-| `GET` | `/api/health/circuits` | Circuit breaker states | `{"circuits": {"angel": {"state": "CLOSED"}}}` |
-| `GET` | `/api/monitoring/summary` | Full health, 24h API calls, error rates, uptime, costs | `{"uptime_30d_pct": 100.0, "costs": {...}}` |
-| `GET` | `/api/costs` | Daily & monthly OpenAI / Tavily / Angel cost breakdown | `{"daily": {"cost_inr": 1.25}, "monthly": {...}}` |
-| `GET` | `/api/trend/latest` | Latest NIFTY `TrendReport` | `{"symbol": "NIFTY", "trend": "BULLISH", "confidence": 82}` |
-| `GET` | `/api/sentiment/latest` | Latest `SentimentReport` | `{"overall_sentiment": "POSITIVE", "overall_score": 0.45}` |
-| `GET` | `/api/brief/latest` | Latest `DailyBrief` | `{"date": "2026-12-21", "synthesis": "...", "recommendations": [...]}` |
-| `POST` | `/api/brief/run` | Trigger daily research pipeline | `{"brief": {...}, "gate": {...}}` |
-| `GET` | `/api/feedback/performance` | 30-day LVTrade performance summary | `{"total_trades": 12, "net_pnl": 4500.0}` |
-| `GET` | `/api/watchlist` | Configured watchlist + latest analysis | `{"count": 10, "items": [...], "latest_analysis": {...}}` |
-| `POST` | `/api/watchlist/add` | Add symbol to `config/watchlist.yaml` | `{"status": "added", "item": {...}}` |
-| `DELETE` | `/api/watchlist/{symbol}` | Remove symbol from watchlist | `{"status": "removed", "symbol": "MCX"}` |
-| `GET` | `/api/watchlist/report` | Watchlist breakout/reversal/volume ranking | `{"analyzed_count": 10, "stocks": [...]}` |
-| `GET` | `/api/portfolio` | Read-only open positions, sector exposure, risk warnings | `{"position_count": 3, "unrealized_pnl": 1800.0}` |
-| `GET` | `/api/backtest/latest` | Latest strategy comparison report | `{"best_strategy": "ema_crossover", "results": [...]}` |
-
----
-
-## Telegram Setup Guide
-
-1. Message `@BotFather` on Telegram and run `/newbot` to obtain `TELEGRAM_BOT_TOKEN`.
-2. Send a message to your bot, then query `https://api.telegram.org/bot<TOKEN>/getUpdates` to get your `TELEGRAM_CHAT_ID`.
-3. Add both values to `.env`:
-   ```env
-   TELEGRAM_BOT_TOKEN=123456789:ABC...
-   TELEGRAM_CHAT_ID=987654321
-   ```
-4. In production (`LVHUB_ENV=prod`), `TELEGRAM_ENABLED=True` is enabled automatically.
-
----
-
-## Deployment Guide
-
-### Docker Compose (Local / Dev)
 ```bash
-docker compose up -d --build
+pip install -r requirements.txt ruff
+ruff check --config "src = ['python-legacy']" python-legacy/src python-legacy/tests
+pytest python-legacy/tests --rootdir python-legacy -o pythonpath=python-legacy -q
 ```
-
-### Oracle Cloud (Production)
-1. Provision an Ubuntu VM and run the idempotent setup script:
-   ```bash
-   sudo bash deploy/setup.sh
-   ```
-2. Edit `/opt/lvhub/.env` with `LVHUB_ENV=prod` and your API keys.
-3. Configure Cloudflare Tunnel + Access using `deploy/cloudflared/setup.sh` (see `docs/deployment.md`), or run production Docker Compose:
-   ```bash
-   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-   ```
-4. Schedule daily backups via cron (`0 2 * * * /opt/lvhub/deploy/backup.sh`) and pull updates with `bash deploy/update.sh`.
 
 ---
 
-## Troubleshooting
+## Deployment
 
-- **`DuplicateRunError: Pipeline lock already held`**: A previous run crashed without releasing `data/pipeline.lock`. Verify no `lvhub` process is active and remove `data/pipeline.lock`; `PipelineStateMachine` will resume from the last completed step.
-- **OpenAI Rate Limit / Timeout**: LVHub automatically falls back to deterministic keyword sentiment scoring and template synthesis while logging a warning.
-- **`trades.db` Locked / Missing**: `TradeReader` opens LVTrade's SQLite DB in read-only mode and degrades gracefully with empty results if locked or absent.
-- **Angel One Rate Limits**: `angel_fetcher.py` enforces a 1 req/sec rate gate; if Angel API is down, `ResearchManagerV2` falls back to cached market data (< 24h) marked `STALE`.
+```bash
+docker compose up -d --build                                              # local
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build   # production
+```
+
+The image builds `lvhub` from `Dockerfile` and runs `lvhub serve` on port 8080. Server setup, systemd unit, Cloudflare tunnel and backups are in `deploy/`; see [docs/deployment.md](docs/deployment.md).
 
 ---
 
 ## Contributing
 
-1. Create a feature branch from `main` (`git checkout -b feature/my-change`).
-2. Keep `.env` and API keys out of git commits.
-3. Add type hints, docstrings, and unit tests for all new code.
-4. Run `ruff check src/ tests/`, `ruff format src/ tests/`, and `pytest -q` before opening a PR.
+1. Branch from `main`.
+2. Keep `.env`, keys, databases and logs out of git.
+3. Add tests with any change, and run `go vet ./...` and `go test ./...` before pushing.
