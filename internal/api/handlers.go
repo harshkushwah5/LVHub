@@ -27,12 +27,12 @@ import (
 
 // Handlers implements the Fiber REST API endpoints (Week 1 + Week 2 + Week 3).
 type Handlers struct {
-	store     *storage.Store
-	startedAt time.Time
-	tracker   *learning.PatternTracker
-	wl        *watchlist.WatchlistManager
-	btEngine  *backtest.BacktestEngine
-	bus       *eventbus.EventBus
+	store         *storage.Store
+	startedAt     time.Time
+	tracker       *learning.PatternTracker
+	wl            *watchlist.WatchlistManager
+	btEngine      *backtest.BacktestEngine
+	bus           *eventbus.EventBus
 	riskMgr       *risk.RiskManagerV2
 	vix           *correlation.VIXAnalyzer
 	audit         *audit.Logger

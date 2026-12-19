@@ -135,7 +135,7 @@ func evalPeriod(strategy, symbol string, candles []clients.Candle) PeriodResult 
 	sharpe := 0.0
 	if m.MaxDrawdown > 0 && m.TotalTrades > 0 {
 		rfPerTrade := 0.06 / 252.0
-		sharpe = math.Round(((m.AvgPnL/15000.0 - rfPerTrade)/(m.MaxDrawdown/15000.0))*100) / 100
+		sharpe = math.Round(((m.AvgPnL/15000.0-rfPerTrade)/(m.MaxDrawdown/15000.0))*100) / 100
 	}
 	pf := 1.0
 	if m.TotalPnL > 0 && m.MaxDrawdown > 0 {

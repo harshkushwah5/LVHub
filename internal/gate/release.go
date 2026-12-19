@@ -25,17 +25,17 @@ type SignalCandidate struct {
 
 // GateDecision is the outcome of ReleaseGate.Evaluate.
 type GateDecision struct {
-	Approved     bool            `json:"approved"`
-	Reasons      []string        `json:"reasons"`
-	Candidate    SignalCandidate `json:"candidate"`
-	ReducedSize  bool            `json:"reduced_size"`
+	Approved    bool            `json:"approved"`
+	Reasons     []string        `json:"reasons"`
+	Candidate   SignalCandidate `json:"candidate"`
+	ReducedSize bool            `json:"reduced_size"`
 }
 
 // ReleaseGate enforces market hours, daily loss kill switch, position count, size cap, and max risk per trade.
 type ReleaseGate struct {
-	risk              config.RiskConfig
-	enforceMarketHrs  bool
-	nowFn             func() time.Time
+	risk             config.RiskConfig
+	enforceMarketHrs bool
+	nowFn            func() time.Time
 }
 
 // NewReleaseGate constructs a ReleaseGate with configured risk limits.

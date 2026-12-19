@@ -17,12 +17,12 @@ import (
 )
 
 type mockBackfillStore struct {
-	mu       sync.Mutex
-	nextID   int
-	jobs     map[int]storage.BackfillJob
-	optEOD   []storage.HistoricalOptionEOD
-	spotPx   map[string]float64
-	updated  map[int64]float64
+	mu      sync.Mutex
+	nextID  int
+	jobs    map[int]storage.BackfillJob
+	optEOD  []storage.HistoricalOptionEOD
+	spotPx  map[string]float64
+	updated map[int64]float64
 }
 
 func newMockBackfillStore() *mockBackfillStore {

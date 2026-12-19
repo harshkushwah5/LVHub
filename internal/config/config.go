@@ -54,32 +54,32 @@ type ComposerAutomationConfig struct {
 
 // Config aggregates secrets from .env/env and strategy/risk config from config.yaml.
 type Config struct {
-	DatabaseURL      string           `mapstructure:"database_url"`
-	AngelAPIKey      string           `mapstructure:"angel_api_key"`
-	AngelClientCode  string           `mapstructure:"angel_client_code"`
-	AngelMPIN        string           `mapstructure:"angel_mpin"`
-	AngelTOTPSecret  string           `mapstructure:"angel_totp_secret"`
-	AngelBaseURL     string           `mapstructure:"angel_base_url"`
-	TavilyAPIKey     string           `mapstructure:"tavily_api_key"`
-	TavilyBaseURL    string           `mapstructure:"tavily_base_url"`
-	OpenAIAPIKey     string           `mapstructure:"openai_api_key"`
-	OpenAIModel      string           `mapstructure:"openai_model"`
-	OpenAIBaseURL    string           `mapstructure:"openai_base_url"`
-	TelegramBotToken string           `mapstructure:"telegram_bot_token"`
-	TelegramChatID   string           `mapstructure:"telegram_chat_id"`
+	DatabaseURL            string                   `mapstructure:"database_url"`
+	AngelAPIKey            string                   `mapstructure:"angel_api_key"`
+	AngelClientCode        string                   `mapstructure:"angel_client_code"`
+	AngelMPIN              string                   `mapstructure:"angel_mpin"`
+	AngelTOTPSecret        string                   `mapstructure:"angel_totp_secret"`
+	AngelBaseURL           string                   `mapstructure:"angel_base_url"`
+	TavilyAPIKey           string                   `mapstructure:"tavily_api_key"`
+	TavilyBaseURL          string                   `mapstructure:"tavily_base_url"`
+	OpenAIAPIKey           string                   `mapstructure:"openai_api_key"`
+	OpenAIModel            string                   `mapstructure:"openai_model"`
+	OpenAIBaseURL          string                   `mapstructure:"openai_base_url"`
+	TelegramBotToken       string                   `mapstructure:"telegram_bot_token"`
+	TelegramChatID         string                   `mapstructure:"telegram_chat_id"`
 	LVTradeBaseURL         string                   `mapstructure:"lvtrade_base_url"`
 	LVTradeDataPath        string                   `mapstructure:"lvtrade_data_path"`
 	AppEnv                 string                   `mapstructure:"app_env"`
-	CFAccessTeamDomain     string           `mapstructure:"cf_access_team_domain"`
-	CFAccessAud            string           `mapstructure:"cf_access_aud"`
-	AdminEmails            map[string]bool  `mapstructure:"-"`
-	ServiceAPIKey          string           `mapstructure:"lvhub_service_api_key"`
-	TelegramAllowedChatIDs []int64          `mapstructure:"-"`
-	TelegramAdminChatIDs   []int64          `mapstructure:"-"`
-	ServerPort             int              `mapstructure:"server_port"`
-	PaperTradingEnabled    bool             `mapstructure:"paper_trading_enabled"`
-	TargetRiskMultiple     float64          `mapstructure:"target_risk_multiple"`
-	MaxConcurrentPositions int              `mapstructure:"max_concurrent_positions"`
+	CFAccessTeamDomain     string                   `mapstructure:"cf_access_team_domain"`
+	CFAccessAud            string                   `mapstructure:"cf_access_aud"`
+	AdminEmails            map[string]bool          `mapstructure:"-"`
+	ServiceAPIKey          string                   `mapstructure:"lvhub_service_api_key"`
+	TelegramAllowedChatIDs []int64                  `mapstructure:"-"`
+	TelegramAdminChatIDs   []int64                  `mapstructure:"-"`
+	ServerPort             int                      `mapstructure:"server_port"`
+	PaperTradingEnabled    bool                     `mapstructure:"paper_trading_enabled"`
+	TargetRiskMultiple     float64                  `mapstructure:"target_risk_multiple"`
+	MaxConcurrentPositions int                      `mapstructure:"max_concurrent_positions"`
 	LVTradeBridgeEnabled   bool                     `mapstructure:"lvtrade_bridge_enabled"`
 	LVTradeBridgeDryRun    bool                     `mapstructure:"lvtrade_bridge_dry_run"`
 	LVTradeCallbackURL     string                   `mapstructure:"lvtrade_callback_url"`
@@ -264,12 +264,12 @@ func (c *Config) ValidateSecrets() error {
 		"placeholder":   true,
 	}
 	required := map[string]string{
-		"DATABASE_URL":       c.DatabaseURL,
-		"ANGEL_API_KEY":      c.AngelAPIKey,
-		"ANGEL_CLIENT_CODE":  c.AngelClientCode,
-		"ANGEL_MPIN":         c.AngelMPIN,
-		"ANGEL_TOTP_SECRET":  c.AngelTOTPSecret,
-		"TAVILY_API_KEY":     c.TavilyAPIKey,
+		"DATABASE_URL":          c.DatabaseURL,
+		"ANGEL_API_KEY":         c.AngelAPIKey,
+		"ANGEL_CLIENT_CODE":     c.AngelClientCode,
+		"ANGEL_MPIN":            c.AngelMPIN,
+		"ANGEL_TOTP_SECRET":     c.AngelTOTPSecret,
+		"TAVILY_API_KEY":        c.TavilyAPIKey,
 		"OPENAI_API_KEY":        c.OpenAIAPIKey,
 		"TELEGRAM_BOT_TOKEN":    c.TelegramBotToken,
 		"LVHUB_SERVICE_API_KEY": c.ServiceAPIKey,

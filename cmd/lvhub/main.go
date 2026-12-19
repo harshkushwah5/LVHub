@@ -496,4 +496,3 @@ func isNSEMarketHours(now time.Time) bool {
 	mins := loc.Hour()*60 + loc.Minute()
 	return mins >= 9*60+15 && mins <= 15*60+30
 }
-

@@ -22,23 +22,23 @@ type OptionChainProvider interface {
 
 // OptionsAnalysis holds the computed OI, IV, PCR, MaxPain, and Score metrics.
 type OptionsAnalysis struct {
-	Symbol         string  `json:"symbol"`
-	Spot           float64 `json:"spot"`
-	TotalCallOI    int     `json:"total_call_oi"`
-	TotalPutOI     int     `json:"total_put_oi"`
+	Symbol          string  `json:"symbol"`
+	Spot            float64 `json:"spot"`
+	TotalCallOI     int     `json:"total_call_oi"`
+	TotalPutOI      int     `json:"total_put_oi"`
 	MaxCallOIStrike float64 `json:"max_call_oi_strike"`
 	MaxPutOIStrike  float64 `json:"max_put_oi_strike"`
-	Buildup        string  `json:"buildup"` // long_buildup, short_buildup, long_unwinding, short_covering
-	ATMIV          float64 `json:"atm_iv"`
-	IVSkew         float64 `json:"iv_skew"`
-	IVPercentile   float64 `json:"iv_percentile"`
-	OIPCR          float64 `json:"oi_pcr"`
-	VolumePCR      float64 `json:"volume_pcr"`
-	PCRTrend       string  `json:"pcr_trend"` // rising, falling, flat
-	MaxPain        float64 `json:"max_pain"`
-	Score          float64 `json:"score"`
-	Direction      string  `json:"direction"` // bullish, bearish, neutral
-	Confidence     float64 `json:"confidence"`
+	Buildup         string  `json:"buildup"` // long_buildup, short_buildup, long_unwinding, short_covering
+	ATMIV           float64 `json:"atm_iv"`
+	IVSkew          float64 `json:"iv_skew"`
+	IVPercentile    float64 `json:"iv_percentile"`
+	OIPCR           float64 `json:"oi_pcr"`
+	VolumePCR       float64 `json:"volume_pcr"`
+	PCRTrend        string  `json:"pcr_trend"` // rising, falling, flat
+	MaxPain         float64 `json:"max_pain"`
+	Score           float64 `json:"score"`
+	Direction       string  `json:"direction"` // bullish, bearish, neutral
+	Confidence      float64 `json:"confidence"`
 }
 
 // OptionsChainAgent fetches and analyzes NIFTY + BANKNIFTY options chains.

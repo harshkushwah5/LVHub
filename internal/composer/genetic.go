@@ -15,14 +15,14 @@ import (
 
 // GeneticEngine performs crossover and 4-mode mutation on StrategySpecs.
 type GeneticEngine struct {
-	composer     *Composer
-	store        AutoStorer
-	similarity   *SimilarityChecker
-	maxPerWeek   int
-	maxPerParent int
+	composer      *Composer
+	store         AutoStorer
+	similarity    *SimilarityChecker
+	maxPerWeek    int
+	maxPerParent  int
 	crossoverProb float64
-	log          zerolog.Logger
-	rng          *rand.Rand
+	log           zerolog.Logger
+	rng           *rand.Rand
 }
 
 // NewGeneticEngine constructs a GeneticEngine.

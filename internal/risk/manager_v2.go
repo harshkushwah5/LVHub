@@ -63,12 +63,12 @@ func NewManagerV2(store *storage.Store, bus *eventbus.EventBus, limits config.Ri
 		limits.DailyLossLimit = 2000
 	}
 	return &RiskManagerV2{
-		store:       store,
-		bus:         bus,
-		limits:      limits,
-		log:         log,
-		startingCap: limits.MaxCapital,
-		currentCap:  limits.MaxCapital,
+		store:         store,
+		bus:           bus,
+		limits:        limits,
+		log:           log,
+		startingCap:   limits.MaxCapital,
+		currentCap:    limits.MaxCapital,
 		peakCap:       limits.MaxCapital,
 		edges:         make(map[string]StrategyEdge),
 		sentSignalIDs: make(map[int64]bool),

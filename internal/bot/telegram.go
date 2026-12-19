@@ -35,23 +35,23 @@ type killswitchChallenge struct {
 
 // Bot handles Telegram long-polling commands (/status, /signals, /pnl, /options, /learn, /sectors, /breadth, /backtest, /watch).
 type Bot struct {
-	client         *clients.TelegramClient
-	store          *storage.Store
-	chatID         string
-	tracker        *learning.PatternTracker
-	wl             *watchlist.WatchlistManager
-	backtestFn     func(ctx context.Context, strategy string) string
-	allowedChatIDs map[int64]bool
-	adminChatIDs   map[int64]bool
-	audit          *audit.Logger
-	paperTrader    *paper.Trader
-	composer       *composer.Composer
-	promoter       *composer.Promoter
-	autoPromoter   *composer.AutoPromoter
-	angel          *clients.AngelClient
-	lvBridge       *bridge.LVTradeBridge
-	mu             sync.Mutex
-	challenges     map[int64]killswitchChallenge
+	client           *clients.TelegramClient
+	store            *storage.Store
+	chatID           string
+	tracker          *learning.PatternTracker
+	wl               *watchlist.WatchlistManager
+	backtestFn       func(ctx context.Context, strategy string) string
+	allowedChatIDs   map[int64]bool
+	adminChatIDs     map[int64]bool
+	audit            *audit.Logger
+	paperTrader      *paper.Trader
+	composer         *composer.Composer
+	promoter         *composer.Promoter
+	autoPromoter     *composer.AutoPromoter
+	angel            *clients.AngelClient
+	lvBridge         *bridge.LVTradeBridge
+	mu               sync.Mutex
+	challenges       map[int64]killswitchChallenge
 	bridgeChallenges map[int64]killswitchChallenge
 }
 
@@ -64,11 +64,11 @@ func NewBot(client *clients.TelegramClient, store *storage.Store, chatID string)
 		wm = watchlist.NewWatchlistManager(store, zerolog.Nop())
 	}
 	return &Bot{
-		client:         client,
-		store:          store,
-		chatID:         chatID,
-		tracker:        tr,
-		wl:             wm,
+		client:           client,
+		store:            store,
+		chatID:           chatID,
+		tracker:          tr,
+		wl:               wm,
 		allowedChatIDs:   make(map[int64]bool),
 		adminChatIDs:     make(map[int64]bool),
 		challenges:       make(map[int64]killswitchChallenge),

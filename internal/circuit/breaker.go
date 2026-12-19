@@ -21,14 +21,14 @@ var ErrOpen = errors.New("circuit breaker is open")
 
 // Breaker implements Closed -> Open -> HalfOpen protection.
 type Breaker struct {
-	mu              sync.Mutex
-	state           State
-	failures        int
-	maxFailures     int
-	resetTimeout    time.Duration
-	lastFailureAt   time.Time
+	mu               sync.Mutex
+	state            State
+	failures         int
+	maxFailures      int
+	resetTimeout     time.Duration
+	lastFailureAt    time.Time
 	halfOpenInFlight bool
-	nowFn           func() time.Time
+	nowFn            func() time.Time
 }
 
 // NewBreaker constructs a Breaker (defaults: maxFailures=5, resetTimeout=30s).

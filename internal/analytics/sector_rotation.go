@@ -26,11 +26,11 @@ var SectorIndices = map[string]string{
 
 // SectorMomentum holds 1-day, 5-day, and 20-day changes for a sector.
 type SectorMomentum struct {
-	SectorName  string  `json:"sector_name"`
-	IndexValue  float64 `json:"index_value"`
-	Change1D    float64 `json:"change_1d_pct"`
-	Change5D    float64 `json:"change_5d_pct"`
-	Change20D   float64 `json:"change_20d_pct"`
+	SectorName string  `json:"sector_name"`
+	IndexValue float64 `json:"index_value"`
+	Change1D   float64 `json:"change_1d_pct"`
+	Change5D   float64 `json:"change_5d_pct"`
+	Change20D  float64 `json:"change_20d_pct"`
 }
 
 // SectorRotation tracks momentum and rotation across NIFTY sector indices.

@@ -224,8 +224,12 @@ func (c *AngelClient) GetOptionChain(ctx context.Context, symbol, expiry string,
 					OptionType    string  `json:"optionType"`
 					ChangeOI      int     `json:"netChangeOpnInterest"`
 					Depth         struct {
-						Buy  []struct{ Price float64 `json:"price"` } `json:"buy"`
-						Sell []struct{ Price float64 `json:"price"` } `json:"sell"`
+						Buy []struct {
+							Price float64 `json:"price"`
+						} `json:"buy"`
+						Sell []struct {
+							Price float64 `json:"price"`
+						} `json:"sell"`
 					} `json:"depth"`
 				} `json:"fetched"`
 			} `json:"data"`
