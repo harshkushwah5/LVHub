@@ -40,7 +40,7 @@ go build -o bin/lvhub ./cmd/lvhub
 ./bin/lvhub serve               # API + dashboard on http://localhost:8080
 ```
 
-On Windows, build with `go build -o bin\lvhub.exe .\cmd\lvhub`. The `LVHub-Serve` Task Scheduler task runs `bin\lvhub.exe serve` and appends to `logs\lvhub-scheduler.log`; `scripts/setup_scheduler.ps1` creates it.
+On Windows, build with `powershell -File scripts\build.ps1`. It writes `bin\lvhub.exe` with the git short hash and build time, which `/api/health` (`build`) and the Telegram start message show; a plain `go build` reports `dev`. The `LVHub-Serve` Task Scheduler task runs `bin\lvhub.exe serve` and appends to `logs\lvhub-scheduler.log`; `scripts/setup_scheduler.ps1` creates it.
 
 ### Commands
 
@@ -51,7 +51,9 @@ On Windows, build with `go build -o bin\lvhub.exe .\cmd\lvhub`. The `LVHub-Serve
 | `lvhub migrate` | Applies database migrations |
 | `lvhub backfill -type candles\|bhavcopy\|vix\|sector\|iv-compute\|all\|lvtrade-import` | Historical backfill (`-symbol`, `-tf`, `-from`, `-to`, `-lvtrade-path`) |
 
-Health check: `GET http://localhost:8080/api/health` returns `{"status":"healthy","postgres_ok":true,...}`.
+Health check: `GET http://localhost:8080/api/health` (no login, no secrets) returns `status` (`healthy`, or `degraded` when the market is open and no research cycle has completed for 12 minutes), `build`, `started_at`, `market_open`, `last_cycle_at`, `last_cycle_age_seconds`, `cycles_today`, `last_cycle_error`, per-agent last success and last error, `postgres_ok`, `bridge_enabled`, `bridge_dry_run` and `consensus_mode`. LVTrade's watchdog polls it.
+
+Telegram (best effort, never blocks a cycle): one message at start (build, bridge, consensus mode, risk limits), "first research cycle completed" once a day, a stall alert once per incident plus a recovery message, and one alert per agent per day when an agent fails three fresh runs in a row.
 
 ---
 

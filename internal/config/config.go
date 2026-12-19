@@ -90,6 +90,8 @@ type Config struct {
 	// AgentMinIntervalMinutes: agents.<name>.min_interval_minutes. An agent runs fresh at most once
 	// per interval; in between its last report is reused for consensus.
 	AgentMinIntervalMinutes map[string]int `mapstructure:"-"`
+	// ConsensusMode: consensus.mode, "equal" (default) or "scored".
+	ConsensusMode string `mapstructure:"-"`
 }
 
 // Load reads .env (via Viper) and config.yaml, applying environment overrides.
@@ -124,6 +126,7 @@ func Load(configPaths ...string) (*Config, error) {
 	v.SetDefault("composer_automation.rollback.max_consecutive_losses", 3)
 	v.SetDefault("composer_automation.cost_guard.max_cycle_ms", 5000)
 	v.SetDefault("composer_automation.cost_guard.throttle_duration_hours", 1)
+	v.SetDefault("consensus.mode", "equal")
 	v.SetDefault("agents.news_sentiment.min_interval_minutes", 30)
 	v.SetDefault("agents.strategy_tester.min_interval_minutes", 390)
 	v.SetDefault("risk.max_capital", 15000.0)
@@ -222,6 +225,7 @@ func Load(configPaths ...string) (*Config, error) {
 		MaxCycleMs:                  v.GetInt64("composer_automation.cost_guard.max_cycle_ms"),
 		ThrottleDurationHours:       v.GetInt("composer_automation.cost_guard.throttle_duration_hours"),
 	}
+	cfg.ConsensusMode = strings.ToLower(strings.TrimSpace(v.GetString("consensus.mode")))
 	cfg.AgentMinIntervalMinutes = map[string]int{
 		"news_sentiment":  v.GetInt("agents.news_sentiment.min_interval_minutes"),
 		"strategy_tester": v.GetInt("agents.strategy_tester.min_interval_minutes"),

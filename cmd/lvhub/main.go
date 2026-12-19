@@ -32,6 +32,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/learning"
 	"github.com/harshkushwah5/LVHub/internal/logging"
 	"github.com/harshkushwah5/LVHub/internal/manager"
+	"github.com/harshkushwah5/LVHub/internal/ops"
 	"github.com/harshkushwah5/LVHub/internal/paper"
 	"github.com/harshkushwah5/LVHub/internal/realtime"
 	"github.com/harshkushwah5/LVHub/internal/reports"
@@ -237,6 +238,15 @@ func main() {
 	mgr.AttachWeek3(bus, riskMgr, smartEntry)
 	mgr.SetLVTradeBridgeEnabled(cfg.LVTradeBridgeEnabled)
 
+	monitor := ops.NewMonitor(tgClient, cfg.TelegramChatID, ops.StaticInfo{
+		BridgeEnabled: cfg.LVTradeBridgeEnabled,
+		BridgeDryRun:  cfg.LVTradeBridgeDryRun,
+		ConsensusMode: cfg.ConsensusMode,
+		RiskLimitsText: ops.RiskLimitsText(cfg.Risk.MaxCapital, cfg.Risk.MaxPerPosition, cfg.Risk.MaxPositions,
+			cfg.Risk.MaxRiskPerTrade, cfg.Risk.DailyLossLimit, cfg.MaxConcurrentPositions),
+	}, nil)
+	mgr.SetAgentObserver(monitor.AgentRun)
+
 	if subcmd == "run" {
 		res, runErr := mgr.RunCycle(ctx)
 		if runErr != nil {
@@ -350,14 +360,29 @@ func main() {
 	go priceFeed.Start(ctx)
 	go oiMon.Start(ctx)
 	go smartExit.StartTickListener(ctx, bus)
+	monitor.Startup()
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				monitor.Check()
+			}
+		}
+	}()
 	go func() {
 		runIfMarketHours := func() {
 			if !isNSEMarketHours(time.Now()) {
 				return
 			}
-			if _, rErr := mgr.RunCycle(ctx); rErr != nil {
+			_, rErr := mgr.RunCycle(ctx)
+			if rErr != nil {
 				log.Warn().Err(rErr).Msg("scheduled research cycle failed")
 			}
+			monitor.CycleCompleted(rErr)
 		}
 		runIfMarketHours()
 		rcTicker := time.NewTicker(5 * time.Minute)
@@ -476,6 +501,7 @@ func main() {
 	}
 
 	h := api.NewHandlers(store)
+	h.AttachHealth(monitor.Health)
 	h.AttachWeek3(bus, riskMgr, vixAn)
 	h.AttachSecurity(cfg.ServiceAPIKey, cfg.AdminEmails, cfAccess, auditLogger)
 	h.AttachPaper(paperTrader)
@@ -496,18 +522,6 @@ func main() {
 	}
 }
 
-func istLocation() *time.Location {
-	if loc, err := time.LoadLocation("Asia/Kolkata"); err == nil && loc != nil {
-		return loc
-	}
-	return time.FixedZone("IST", 5*3600+30*60)
-}
+func istLocation() *time.Location { return ops.IST() }
 
-func isNSEMarketHours(now time.Time) bool {
-	loc := now.In(istLocation())
-	if loc.Weekday() < time.Monday || loc.Weekday() > time.Friday {
-		return false
-	}
-	mins := loc.Hour()*60 + loc.Minute()
-	return mins >= 9*60+15 && mins <= 15*60+30
-}
+func isNSEMarketHours(now time.Time) bool { return ops.MarketOpen(now) }

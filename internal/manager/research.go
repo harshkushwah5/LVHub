@@ -56,11 +56,12 @@ type ResearchManager struct {
 
 	// Agent cadence: an agent with a minimum interval runs fresh at most once per interval;
 	// in between, its last report is reused for consensus (marked Reused, with its age).
-	cadenceMu   sync.Mutex
-	minInterval map[string]time.Duration
-	lastFresh   map[string]*agents.AgentReport
-	lastFreshAt map[string]time.Time
-	now         func() time.Time
+	cadenceMu     sync.Mutex
+	agentObserver func(name string, err error)
+	minInterval   map[string]time.Duration
+	lastFresh     map[string]*agents.AgentReport
+	lastFreshAt   map[string]time.Time
+	now           func() time.Time
 }
 
 // SetAgentIntervals sets the minimum interval between fresh runs per agent name.
@@ -71,6 +72,21 @@ func (m *ResearchManager) SetAgentIntervals(intervals map[string]time.Duration) 
 	for k, v := range intervals {
 		m.minInterval[k] = v
 	}
+}
+
+// SetAgentObserver is told about every fresh agent run (err nil on success). It must not block.
+func (m *ResearchManager) SetAgentObserver(f func(name string, err error)) { m.agentObserver = f }
+
+func (m *ResearchManager) observeAgent(name string, err error) {
+	if m.agentObserver == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			log.Warn().Interface("panic", r).Str("agent", name).Msg("agent observer panicked")
+		}
+	}()
+	m.agentObserver(name, err)
 }
 
 // SetClock replaces the manager's clock (tests).
@@ -236,12 +252,15 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 			rep, err := agent.Run(gctx)
 			if err != nil {
 				log.Warn().Err(err).Str("agent", agent.Name()).Msg("agent run failed")
+				m.observeAgent(agent.Name(), err)
 				return nil // one failure must not fail the cycle
 			}
 			if rep == nil {
 				log.Warn().Str("agent", agent.Name()).Msg("agent returned nil report")
+				m.observeAgent(agent.Name(), fmt.Errorf("agent returned no report"))
 				return nil
 			}
+			m.observeAgent(agent.Name(), nil)
 			m.rememberFresh(agent.Name(), rep, cycleAt)
 			mu.Lock()
 			reports = append(reports, rep)
@@ -412,7 +431,15 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 	if m.telegram != nil && m.chatID != "" {
 		msg := fmt.Sprintf("LVHub Cycle: direction=%s, agree=%d, conf=%.2f, consensus=%v",
 			cons.Direction, cons.AgreeCount, cons.AvgConfidence, cons.ConsensusReached)
-		_ = m.telegram.SendMessage(ctx, m.chatID, msg)
+		// Off the cycle's path: a slow or unreachable Telegram must not hold up the next cycle.
+		tg, chat := m.telegram, m.chatID
+		go func() {
+			sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if err := tg.SendMessage(sctx, chat, msg); err != nil {
+				log.Warn().Err(err).Msg("cycle telegram message failed")
+			}
+		}()
 	}
 
 	return cons, nil

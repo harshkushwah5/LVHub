@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -62,6 +63,13 @@ func TestAgentCadenceReusesLastReport(t *testing.T) {
 	mgr.SetAgentIntervals(map[string]time.Duration{"news_sentiment": 30 * time.Minute})
 	now := time.Date(2026, 12, 21, 9, 15, 0, 0, time.UTC)
 	mgr.SetClock(func() time.Time { return now })
+	var observed []string
+	var obsMu sync.Mutex
+	mgr.SetAgentObserver(func(name string, err error) {
+		obsMu.Lock()
+		observed = append(observed, name)
+		obsMu.Unlock()
+	})
 
 	find := func(c ConsensusResult, name string) *agents.AgentReport {
 		for _, r := range c.Reports {
@@ -92,4 +100,8 @@ func TestAgentCadenceReusesLastReport(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, find(c3, "news_sentiment").Reused)
 	assert.EqualValues(t, 2, news.runs.Load())
+	// The health monitor hears about fresh runs only: news twice, trend three times.
+	obsMu.Lock()
+	defer obsMu.Unlock()
+	assert.Len(t, observed, 5)
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/correlation"
 	"github.com/harshkushwah5/LVHub/internal/eventbus"
 	"github.com/harshkushwah5/LVHub/internal/learning"
+	"github.com/harshkushwah5/LVHub/internal/ops"
 	"github.com/harshkushwah5/LVHub/internal/paper"
 	"github.com/harshkushwah5/LVHub/internal/reports"
 	"github.com/harshkushwah5/LVHub/internal/risk"
@@ -48,6 +49,12 @@ type Handlers struct {
 	lvBridge      *bridge.LVTradeBridge
 	lvCallback    *LVTradeCallbackHandler
 	sseLimiter    *SSERateLimiter
+	health        func(postgresOK bool) map[string]any
+}
+
+// AttachHealth sets the source of /api/health's body (the ops monitor).
+func (h *Handlers) AttachHealth(f func(postgresOK bool) map[string]any) {
+	h.health = f
 }
 
 // NewHandlers constructs Handlers.
@@ -131,11 +138,16 @@ func (h *Handlers) GetHealth(c *fiber.Ctx) error {
 	if h.store != nil && h.store.Pool != nil {
 		dbOK = h.store.Pool.Ping(c.Context()) == nil
 	}
+	if h.health != nil {
+		return c.JSON(h.health(dbOK))
+	}
 	return c.JSON(fiber.Map{
 		"status":         "healthy",
-		"version":        "1.0.0-week2",
+		"build":          ops.Build(),
+		"started_at":     h.startedAt.Format(time.RFC3339),
 		"uptime_seconds": int64(time.Since(h.startedAt).Seconds()),
 		"postgres_ok":    dbOK,
+		"note":           "research loop not attached",
 	})
 }
 
