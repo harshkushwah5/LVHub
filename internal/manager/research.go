@@ -37,14 +37,14 @@ type ConsensusResult struct {
 
 // ResearchManager runs all 4 agents concurrently via errgroup, builds consensus, gates, and notifies.
 type ResearchManager struct {
-	agents     []agents.Agent
-	store      *storage.Store
-	gate       *gate.ReleaseGate
-	bridge     *bridge.LVTradeBridge
-	telegram   *clients.TelegramClient
-	chatID     string
-	bus        *eventbus.EventBus
-	riskMgr    *risk.RiskManagerV2
+	agents               []agents.Agent
+	store                *storage.Store
+	gate                 *gate.ReleaseGate
+	bridge               *bridge.LVTradeBridge
+	telegram             *clients.TelegramClient
+	chatID               string
+	bus                  *eventbus.EventBus
+	riskMgr              *risk.RiskManagerV2
 	smartEntry           *entry.SmartEntry
 	mtf                  *timeframe.MTFAnalyzer
 	paperTrader          *paper.Trader
@@ -286,32 +286,17 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 				dailyLoss = math.Abs(pnl)
 			}
 		}
-		entryPx := liveSpot
-		slPx := math.Round(entryPx*0.8*100) / 100
-		targetPx := math.Round(entryPx*1.4*100) / 100
-		qty := 25
-		if recentOptSig != nil && recentOptSig.Premium > 0 {
-			entryPx = recentOptSig.Premium
-			slPx = recentOptSig.StopLoss
-			if slPx <= 0 {
-				slPx = math.Round(entryPx*0.7*100) / 100
-			}
-			targetPx = math.Round(entryPx*1.4*100) / 100
-			if recentOptSig.LotSize > 0 {
-				qty = recentOptSig.LotSize
+		// The gate candidate is an OPTION trade: its entry price must be an option premium,
+		// never the index spot (spot ~25,000 x 25 lots = Rs 6L position -> gate rejects every cycle).
+		var fbPremium float64
+		var fbLot int
+		if recentOptSig == nil || recentOptSig.Premium <= 0 {
+			fbPremium, _, _, fbLot = m.resolveOptionPricing(ctx, "NIFTY", cons.Direction)
+			if fbPremium == defaultFallbackPremium && fbLot == defaultFallbackLotSize {
+				log.Warn().Str("direction", cons.Direction).Msg("consensus candidate using fallback premium; no options_signal available")
 			}
 		}
-		cand := gate.SignalCandidate{
-			Symbol:       "NIFTY",
-			Direction:    cons.Direction,
-			Strategy:     "consensus",
-			EntryPrice:   entryPx,
-			StopLoss:     slPx,
-			Target:       targetPx,
-			Qty:          qty,
-			PositionSize: math.Round(entryPx*float64(qty)*100) / 100,
-			Confidence:   cons.AvgConfidence,
-		}
+		cand := buildConsensusCandidate(cons.Direction, cons.AvgConfidence, recentOptSig, fbPremium, fbLot)
 		dec := m.gate.Evaluate(cand, dailyLoss, 0)
 		cons.GateDecision = &dec
 		if dec.Approved && m.bridge != nil && m.lvTradeBridgeEnabled {
@@ -336,9 +321,52 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 	return cons, nil
 }
 
+// Fallback option pricing used only when no options_signal has been stored yet.
+const (
+	defaultFallbackPremium = 100.0
+	defaultFallbackLotSize = 75
+)
+
+// buildConsensusCandidate constructs the risk-gate candidate for a consensus signal.
+// Pricing priority: the most recent options signal's premium/lot size, else the supplied
+// fallback premium/lot (from resolveOptionPricing). Index spot is never used as entry price.
+func buildConsensusCandidate(direction string, confidence float64, sig *storage.OptionsSignal, fbPremium float64, fbLot int) gate.SignalCandidate {
+	entryPx := fbPremium
+	qty := fbLot
+	slPx := 0.0
+	if sig != nil && sig.Premium > 0 {
+		entryPx = sig.Premium
+		slPx = sig.StopLoss
+		if sig.LotSize > 0 {
+			qty = sig.LotSize
+		}
+	}
+	if entryPx <= 0 {
+		entryPx = defaultFallbackPremium
+	}
+	if qty <= 0 {
+		qty = defaultFallbackLotSize
+	}
+	if slPx <= 0 || slPx >= entryPx {
+		slPx = math.Round(entryPx*0.7*100) / 100
+	}
+	targetPx := math.Round(entryPx*1.4*100) / 100
+	return gate.SignalCandidate{
+		Symbol:       "NIFTY",
+		Direction:    direction,
+		Strategy:     "consensus",
+		EntryPrice:   entryPx,
+		StopLoss:     slPx,
+		Target:       targetPx,
+		Qty:          qty,
+		PositionSize: math.Round(entryPx*float64(qty)*100) / 100,
+		Confidence:   confidence,
+	}
+}
+
 func (m *ResearchManager) resolveOptionPricing(ctx context.Context, symbol, optType string) (premium, strike float64, expiry time.Time, lotSize int) {
-	premium = 100.0
-	lotSize = 75
+	premium = defaultFallbackPremium
+	lotSize = defaultFallbackLotSize
 	if m.store == nil {
 		return
 	}
