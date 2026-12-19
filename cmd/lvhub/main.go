@@ -37,6 +37,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/realtime"
 	"github.com/harshkushwah5/LVHub/internal/reports"
 	"github.com/harshkushwah5/LVHub/internal/risk"
+	"github.com/harshkushwah5/LVHub/internal/scorecard"
 	"github.com/harshkushwah5/LVHub/internal/session"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 	"github.com/harshkushwah5/LVHub/internal/timeframe"
@@ -47,20 +48,26 @@ func main() {
 	redactor := logging.NewSecretRedactor()
 	log.Logger = log.Output(logging.NewRedactingWriter(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: "15:04:05"}, redactor)).Hook(redactor)
 
+	const usage = "Usage: lvhub <serve|run|migrate|backfill|scorecard [--days N]>"
 	if len(os.Args) < 2 {
-		fmt.Println("Usage: lvhub <serve|run|migrate>")
+		fmt.Println(usage)
 		os.Exit(1)
 	}
 
 	subcmd := os.Args[1]
+	scorecardDays := 30
 	switch subcmd {
 	case "serve", "run", "migrate", "backfill":
 		if subcmd != "backfill" {
 			fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
 			_ = fs.Parse(os.Args[2:])
 		}
+	case "scorecard":
+		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
+		fs.IntVar(&scorecardDays, "days", 30, "days of predictions to score")
+		_ = fs.Parse(os.Args[2:])
 	default:
-		fmt.Println("Usage: lvhub <serve|run|migrate|backfill>")
+		fmt.Println(usage)
 		os.Exit(1)
 	}
 
@@ -116,6 +123,15 @@ func main() {
 
 	if subcmd == "migrate" {
 		log.Info().Msg("PostgreSQL migrations completed")
+		return
+	}
+	if subcmd == "scorecard" {
+		// Prints the table and exits: no server, no agents.
+		lines, err := scorecard.Load(ctx, store, scorecardDays, time.Now())
+		if err != nil {
+			log.Fatal().Err(err).Msg("scorecard query failed")
+		}
+		fmt.Print(scorecard.FormatTable(lines, scorecardDays))
 		return
 	}
 
@@ -246,6 +262,8 @@ func main() {
 			cfg.Risk.MaxRiskPerTrade, cfg.Risk.DailyLossLimit, cfg.MaxConcurrentPositions),
 	}, nil)
 	mgr.SetAgentObserver(monitor.AgentRun)
+	ledger := scorecard.NewLedger(store)
+	mgr.AttachLedger(ledger)
 
 	if subcmd == "run" {
 		res, runErr := mgr.RunCycle(ctx)
@@ -276,6 +294,14 @@ func main() {
 	abTester := learning.NewABTester(store, paramTuner, log.Logger)
 	selfOpt := learning.NewSelfOptimizer(patternTracker, paramTuner, abTester, tgClient, cfg.TelegramChatID, store, log.Logger)
 	dailyRpt := reports.NewDailyGenerator(store, tgClient, cfg.TelegramChatID, log.Logger)
+	dailyRpt.SetExtraLines(func(c context.Context) []string {
+		lines, err := scorecard.Load(c, store, 30, time.Now())
+		if err != nil {
+			log.Warn().Err(err).Msg("scorecard for the daily message failed")
+			return nil
+		}
+		return scorecard.DailyLines(lines)
+	})
 	weeklyRpt := reports.NewWeeklyGenerator(store, tgClient, cfg.TelegramChatID, log.Logger)
 
 	mgr.AttachMTF(mtfAnalyzer)
@@ -416,7 +442,7 @@ func main() {
 		ist := istLocation()
 		t := time.NewTicker(1 * time.Minute)
 		defer t.Stop()
-		var lastDaily, lastSession, lastCorr, lastWeekly, lastPromoter, lastAttr, lastAutoGen, lastAutoProm, lastWeeklyGen, lastOverfit string
+		var lastScore, lastDaily, lastSession, lastCorr, lastWeekly, lastPromoter, lastAttr, lastAutoGen, lastAutoProm, lastWeeklyGen, lastOverfit string
 		for {
 			select {
 			case <-ctx.Done():
@@ -425,6 +451,11 @@ func main() {
 				loc := now.In(ist)
 				dayKey := loc.Format("2006-01-02")
 				isWeekday := loc.Weekday() >= time.Monday && loc.Weekday() <= time.Friday
+				if isWeekday && loc.Hour() == 15 && loc.Minute() == 35 && lastScore != dayKey {
+					lastScore = dayKey
+					n := ledger.ScoreMatured(ctx, now)
+					log.Info().Int("scored", n).Msg("scorecard: day's predictions scored")
+				}
 				if isWeekday && loc.Hour() == 15 && loc.Minute() == 45 && lastDaily != dayKey {
 					lastDaily = dayKey
 					_, _ = dailyRpt.Generate(ctx, loc)
@@ -502,6 +533,9 @@ func main() {
 
 	h := api.NewHandlers(store)
 	h.AttachHealth(monitor.Health)
+	h.AttachScorecard(func(c context.Context, days int) (any, error) {
+		return scorecard.Load(c, store, days, time.Now())
+	})
 	h.AttachWeek3(bus, riskMgr, vixAn)
 	h.AttachSecurity(cfg.ServiceAPIKey, cfg.AdminEmails, cfAccess, auditLogger)
 	h.AttachPaper(paperTrader)

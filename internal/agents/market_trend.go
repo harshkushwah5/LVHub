@@ -18,6 +18,9 @@ type MarketDataProvider interface {
 	GetHistoricalCandles(ctx context.Context, exchange, symbol, token, interval string, from, to time.Time) ([]clients.Candle, error)
 }
 
+// MarketTrendVersion is recorded with every scorecard prediction; bump it whenever this agent's logic changes.
+const MarketTrendVersion = "2026-12-20"
+
 // MarketTrendAgent evaluates NIFTY 50, Bank NIFTY, India VIX, and 20-EMA regime.
 type MarketTrendAgent struct {
 	provider MarketDataProvider

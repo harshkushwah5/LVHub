@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -18,7 +19,12 @@ type DailyReportGenerator struct {
 	tg     *clients.TelegramClient
 	chatID string
 	log    zerolog.Logger
+	extra  func(ctx context.Context) []string
 }
+
+// SetExtraLines adds lines to the Telegram message (the agent scorecard). A failure there is the
+// caller's to swallow; nil lines add nothing.
+func (g *DailyReportGenerator) SetExtraLines(f func(ctx context.Context) []string) { g.extra = f }
 
 // NewDailyGenerator constructs a DailyReportGenerator.
 func NewDailyGenerator(store *storage.Store, tg *clients.TelegramClient, chatID string, log zerolog.Logger) *DailyReportGenerator {
@@ -89,6 +95,11 @@ func (g *DailyReportGenerator) Generate(ctx context.Context, date time.Time) (ma
 
 	if g.tg != nil && g.chatID != "" {
 		msg := fmt.Sprintf("Daily Report (%s): Trades=%d, WinRate=%.1f%%, NetPnL=₹%.2f", date.Format("2006-01-02"), totalTrades, winRate, netPnL)
+		if g.extra != nil {
+			if lines := g.extra(ctx); len(lines) > 0 {
+				msg += "\nAgent scorecard, 30-minute NIFTY calls (last 30 days):\n" + strings.Join(lines, "\n")
+			}
+		}
 		_ = g.tg.SendMessage(ctx, g.chatID, msg)
 	}
 	return summary, nil

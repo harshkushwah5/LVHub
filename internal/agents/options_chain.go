@@ -48,6 +48,9 @@ const (
 
 var istLoc = time.FixedZone("IST", 5*3600+30*60)
 
+// OptionsChainVersion is recorded with every scorecard prediction; bump it whenever this agent's logic changes.
+const OptionsChainVersion = "2026-12-20"
+
 // OptionsAnalysis holds the computed OI, IV, PCR, MaxPain, and Score metrics.
 type OptionsAnalysis struct {
 	Symbol          string  `json:"symbol"`

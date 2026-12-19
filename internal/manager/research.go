@@ -20,6 +20,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/gate"
 	"github.com/harshkushwah5/LVHub/internal/paper"
 	"github.com/harshkushwah5/LVHub/internal/risk"
+	"github.com/harshkushwah5/LVHub/internal/scorecard"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 	"github.com/harshkushwah5/LVHub/internal/timeframe"
 )
@@ -58,6 +59,7 @@ type ResearchManager struct {
 	// in between, its last report is reused for consensus (marked Reused, with its age).
 	cadenceMu     sync.Mutex
 	agentObserver func(name string, err error)
+	ledger        *scorecard.Ledger
 	minInterval   map[string]time.Duration
 	lastFresh     map[string]*agents.AgentReport
 	lastFreshAt   map[string]time.Time
@@ -73,6 +75,10 @@ func (m *ResearchManager) SetAgentIntervals(intervals map[string]time.Duration) 
 		m.minInterval[k] = v
 	}
 }
+
+// AttachLedger attaches the agent scorecard ledger: every cycle writes its fresh predictions and
+// scores matured ones. Failures there are logged and the cycle continues.
+func (m *ResearchManager) AttachLedger(l *scorecard.Ledger) { m.ledger = l }
 
 // SetAgentObserver is told about every fresh agent run (err nil on success). It must not block.
 func (m *ResearchManager) SetAgentObserver(f func(name string, err error)) { m.agentObserver = f }
@@ -272,8 +278,11 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 
 	cons := EvaluateConsensus(reports)
 
+	var mtfForLedger *timeframe.MTFResult
 	if m.mtf != nil {
 		if mtfRes, mtfErr := m.mtf.Analyze(ctx, "NIFTY", clients.AngelSymbolTokens["NIFTY"]); mtfErr == nil {
+			mtfCopy := mtfRes
+			mtfForLedger = &mtfCopy
 			if mtfRes.Direction != "neutral" {
 				if mtfRes.Direction == cons.Direction {
 					cons.AgreeCount++
@@ -283,6 +292,11 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 				}
 			}
 		}
+	}
+
+	if m.ledger != nil {
+		m.ledger.Record(ctx, buildCycleRows(cycleAt, reports, mtfForLedger, cons))
+		m.ledger.ScoreMatured(ctx, m.clock())
 	}
 
 	if m.store != nil {

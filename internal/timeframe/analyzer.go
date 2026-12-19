@@ -20,6 +20,9 @@ type TFSnapshot struct {
 	Momentum   float64 `json:"momentum"`    // -1 to 1
 }
 
+// MTFVersion is recorded with every scorecard prediction; bump it whenever the confluence logic changes.
+const MTFVersion = "2026-12-20"
+
 // MTFResult holds 4-timeframe snapshots and overall confluence score/direction.
 type MTFResult struct {
 	Symbol     string     `json:"symbol"`

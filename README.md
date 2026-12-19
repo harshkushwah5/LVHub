@@ -53,6 +53,8 @@ On Windows, build with `powershell -File scripts\build.ps1`. It writes `bin\lvhu
 
 Health check: `GET http://localhost:8080/api/health` (no login, no secrets) returns `status` (`healthy`, or `degraded` when the market is open and no research cycle has completed for 12 minutes), `build`, `started_at`, `market_open`, `last_cycle_at`, `last_cycle_age_seconds`, `cycles_today`, `last_cycle_error`, per-agent last success and last error, `postgres_ok`, `bridge_enabled`, `bridge_dry_run` and `consensus_mode`. LVTrade's watchdog polls it.
 
+Agent scorecard: every cycle writes each fresh agent call to `agent_predictions` and scores it against the cycle spot 30 minutes later and at the 15:20-15:30 close (rules in `internal/scorecard`). See it with `lvhub scorecard --days 30` or `GET /api/scorecard?days=30`. Only non-overlapping predictions count, and an agent shows "insufficient sample" until it has 100 decisive 30-minute calls (40 at the close). Agent weights and thresholds are heuristics until the scorecard says otherwise.
+
 Telegram (best effort, never blocks a cycle): one message at start (build, bridge, consensus mode, risk limits), "first research cycle completed" once a day, a stall alert once per incident plus a recovery message, and one alert per agent per day when an agent fails three fresh runs in a row.
 
 ---
