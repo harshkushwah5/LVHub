@@ -32,15 +32,35 @@ jobs:
           pip install -r requirements.txt
           pip install ruff
 
-      - name: Run Ruff linter
-        run: ruff check src/ tests/
+      # The Python code moved from src/ and tests/ into python-legacy/ in
+      # f1304de. `src` tells ruff's import sorter that `src.*` is first-party
+      # there; without it every test file fails I001.
+      - name: Run Ruff linter (python-legacy)
+        run: ruff check --config "src = ['python-legacy']" python-legacy/src python-legacy/tests
 
-      - name: Run unit and integration tests
-        run: pytest --tb=short -q
+      - name: Run unit and integration tests (python-legacy)
+        run: pytest python-legacy/tests --rootdir python-legacy -o pythonpath=python-legacy --tb=short -q
+
+  go-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go (version from go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go tests
+        run: go test ./...
 
   docker-build:
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, go-test]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
