@@ -19,6 +19,8 @@ type SignalCandidate struct {
 	Qty          int     `json:"qty"`
 	PositionSize float64 `json:"position_size"`
 	Confidence   float64 `json:"confidence"`
+	// LotSize, when > 0, means Qty must stay a whole number of lots (F&O contracts).
+	LotSize int `json:"lot_size,omitempty"`
 }
 
 // GateDecision is the outcome of ReleaseGate.Evaluate.
@@ -91,9 +93,19 @@ func (g *ReleaseGate) Evaluate(cand SignalCandidate, dailyLoss float64, activePo
 	if dec.Candidate.PositionSize > g.risk.MaxPerPosition && g.risk.MaxPerPosition > 0 {
 		dec.Candidate.PositionSize = g.risk.MaxPerPosition
 		if dec.Candidate.EntryPrice > 0 {
-			dec.Candidate.Qty = int(math.Floor(g.risk.MaxPerPosition / dec.Candidate.EntryPrice))
+			qty := int(math.Floor(g.risk.MaxPerPosition / dec.Candidate.EntryPrice))
+			if lot := dec.Candidate.LotSize; lot > 0 {
+				// Options trade in whole lots: round DOWN so the reduced size never exceeds the cap.
+				qty = (qty / lot) * lot
+				dec.Candidate.PositionSize = math.Round(dec.Candidate.EntryPrice*float64(qty)*100) / 100
+			}
+			dec.Candidate.Qty = qty
 		}
 		dec.ReducedSize = true
+		if dec.Candidate.LotSize > 0 && dec.Candidate.Qty < dec.Candidate.LotSize {
+			dec.Approved = false
+			dec.Reasons = append(dec.Reasons, fmt.Sprintf("one lot (%d) exceeds max_per_position %.2f", dec.Candidate.LotSize, g.risk.MaxPerPosition))
+		}
 	}
 
 	riskAmount := math.Abs(dec.Candidate.EntryPrice-dec.Candidate.StopLoss) * float64(dec.Candidate.Qty)
