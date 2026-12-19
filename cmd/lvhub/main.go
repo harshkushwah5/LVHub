@@ -221,7 +221,13 @@ func main() {
 	} else {
 		log.Info().Msg("LVTrade bridge disabled — paper-only mode")
 	}
+	clients.SetLotSizeMaster(optionsAgent.NFOMaster())
 	mgr := manager.NewResearchManager(agentList, store, relGate, lvBridge, tgClient, cfg.TelegramChatID)
+	intervals := map[string]time.Duration{}
+	for name, mins := range cfg.AgentMinIntervalMinutes {
+		intervals[name] = time.Duration(mins) * time.Minute
+	}
+	mgr.SetAgentIntervals(intervals)
 
 	bus := eventbus.New(log.Logger)
 	pgBus := eventbus.NewPGBus(store.Pool, log.Logger)
@@ -268,6 +274,12 @@ func main() {
 	if cfg.PaperTradingEnabled {
 		paperTrader = paper.New(store, bus, smartExit, riskMgr, log.Logger)
 		paperTrader.Configure(cfg.TargetRiskMultiple, cfg.MaxConcurrentPositions)
+		paperTrader.SetLimits(paper.Limits{
+			MaxPerPosition:  cfg.Risk.MaxPerPosition,
+			MaxRiskPerTrade: cfg.Risk.MaxRiskPerTrade,
+			MaxConsensus:    cfg.Risk.MaxPositions,
+			MaxComposer:     cfg.MaxConcurrentPositions,
+		})
 		if err := paperTrader.LoadOpenPositions(ctx); err != nil {
 			log.Warn().Err(err).Msg("could not load open paper positions")
 		}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/harshkushwah5/LVHub/internal/clients"
 	"github.com/harshkushwah5/LVHub/internal/eventbus"
 	"github.com/harshkushwah5/LVHub/internal/exit"
 	"github.com/harshkushwah5/LVHub/internal/risk"
@@ -31,6 +32,25 @@ type PaperStore interface {
 	InsertPatternObservation(ctx context.Context, patternType string, conditions map[string]interface{}, outcome string, pnl float64) error
 }
 
+// KillSwitchChecker is the part of risk.RiskManagerV2 a paper entry consults.
+type KillSwitchChecker interface {
+	CheckKillSwitch(ctx context.Context) (bool, string, error)
+}
+
+// Limits are the gate's own limits, applied again to every paper entry.
+type Limits struct {
+	MaxPerPosition  float64 // risk.max_per_position: premium x lot may not exceed it
+	MaxRiskPerTrade float64 // risk.max_risk_per_trade: (premium - stop) x lot may not exceed it
+	MaxConsensus    int     // risk.max_positions: open positions from the consensus track
+	MaxComposer     int     // paper_trading.max_concurrent_positions: open positions from generated strategies
+}
+
+// Paper position sources, stored in the position metadata as "source".
+const (
+	SourceConsensus      = "consensus"
+	sourceComposerPrefix = "composer:"
+)
+
 // Trader manages the internal paper trading loop: opening positions from signals,
 // evaluating exits on ticks via SmartExit, and feeding outcomes to learning + risk state.
 type Trader struct {
@@ -42,6 +62,8 @@ type Trader struct {
 
 	targetRiskMultiple     float64
 	maxConcurrentPositions int
+	limits                 Limits
+	killSwitch             KillSwitchChecker
 
 	mu      sync.RWMutex
 	openPos map[int]*storage.PaperPosition
@@ -49,7 +71,7 @@ type Trader struct {
 
 // New constructs a paper Trader.
 func New(store PaperStore, bus *eventbus.EventBus, smartExit ExitEvaluator, riskMgr *risk.RiskManagerV2, log zerolog.Logger) *Trader {
-	return &Trader{
+	t := &Trader{
 		store:                  store,
 		bus:                    bus,
 		smartExit:              smartExit,
@@ -59,6 +81,29 @@ func New(store PaperStore, bus *eventbus.EventBus, smartExit ExitEvaluator, risk
 		maxConcurrentPositions: 3,
 		openPos:                make(map[int]*storage.PaperPosition),
 	}
+	if riskMgr != nil {
+		t.killSwitch = riskMgr
+		l := riskMgr.Limits()
+		t.limits = Limits{MaxPerPosition: l.MaxPerPosition, MaxRiskPerTrade: l.MaxRiskPerTrade, MaxConsensus: l.MaxPositions, MaxComposer: 3}
+	}
+	return t
+}
+
+// SetLimits sets the limits every paper entry is checked against (the gate's limits).
+func (t *Trader) SetLimits(l Limits) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.limits = l
+	if l.MaxComposer > 0 {
+		t.maxConcurrentPositions = l.MaxComposer
+	}
+}
+
+// SetKillSwitch replaces the kill-switch check (tests).
+func (t *Trader) SetKillSwitch(k KillSwitchChecker) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.killSwitch = k
 }
 
 // Configure sets target risk multiple and max concurrent positions.
@@ -70,48 +115,121 @@ func (t *Trader) Configure(targetRiskMultiple float64, maxConcurrent int) {
 	}
 	if maxConcurrent > 0 {
 		t.maxConcurrentPositions = maxConcurrent
+		t.limits.MaxComposer = maxConcurrent
 	}
 }
 
-// OpenPosition takes an approved options signal and opens a paper position.
+// SourceOf names the track a signal belongs to: "composer:<strategy name>" for a generated
+// strategy (its Reason carries that prefix), else "consensus".
+func SourceOf(sig storage.OptionsSignal) string {
+	if strings.HasPrefix(sig.Reason, sourceComposerPrefix) {
+		return sig.Reason
+	}
+	return SourceConsensus
+}
+
+// positionSource reads a position's source; positions opened before sources were recorded
+// count as composer when they carry a strategy_id, else as consensus.
+func positionSource(p *storage.PaperPosition) string {
+	if p.Metadata != nil {
+		if s, ok := p.Metadata["source"].(string); ok && s != "" {
+			return s
+		}
+		if _, ok := p.Metadata["strategy_id"]; ok {
+			return sourceComposerPrefix + "unknown"
+		}
+	}
+	return SourceConsensus
+}
+
+func isComposer(source string) bool { return strings.HasPrefix(source, sourceComposerPrefix) }
+
+// OpenCount returns the open positions of one track: consensus, or all composer strategies.
+func (t *Trader) OpenCount(composer bool) int {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	n := 0
+	for _, p := range t.openPos {
+		if isComposer(positionSource(p)) == composer {
+			n++
+		}
+	}
+	return n
+}
+
+// CheckEntry applies the paper entry rules to one lot of lotSize units and returns the reason
+// for a rejection, or "" when the entry is allowed. The checks mirror the release gate:
+// kill switch, a real premium, a stop below the premium, the per-trade risk limit and the
+// per-position limit, in that order.
+func CheckEntry(l Limits, killActive bool, killReason string, premium, stop float64, lotSize int) string {
+	lot := float64(lotSize)
+	switch {
+	case killActive:
+		return "kill switch active: " + killReason
+	case lotSize <= 0:
+		return "lot size unknown"
+	case premium <= 0:
+		return fmt.Sprintf("premium %.2f <= 0", premium)
+	case stop <= 0 || stop >= premium:
+		return fmt.Sprintf("stop %.2f must be above 0 and below premium %.2f", stop, premium)
+	case l.MaxRiskPerTrade <= 0 || l.MaxPerPosition <= 0:
+		return "risk limits not configured"
+	case (premium-stop)*lot > l.MaxRiskPerTrade:
+		return fmt.Sprintf("max_risk_per_trade: (%.2f - %.2f) x %d = %.2f > %.2f", premium, stop, lotSize, (premium-stop)*lot, l.MaxRiskPerTrade)
+	case premium*lot > l.MaxPerPosition:
+		return fmt.Sprintf("max_per_position: %.2f x %d = %.2f > %.2f", premium, lotSize, premium*lot, l.MaxPerPosition)
+	}
+	return ""
+}
+
+// OpenPosition opens a paper position for an approved options signal, on the track SourceOf(sig) names.
 func (t *Trader) OpenPosition(ctx context.Context, sig storage.OptionsSignal) (int, error) {
+	return t.Open(ctx, sig, SourceOf(sig))
+}
+
+// Open opens exactly one lot (units = the signal's lot size) for source, after the same limits the
+// release gate applies. Kelly sizing is not used: it needs a measured win rate and payoff, and the
+// defaults are assumptions. Every rejection is logged with its reason.
+func (t *Trader) Open(ctx context.Context, sig storage.OptionsSignal, source string) (int, error) {
+	reject := func(reason string) (int, error) {
+		t.log.Warn().Str("symbol", sig.Symbol).Str("source", source).Str("reason", reason).Msg("paper entry rejected")
+		return 0, fmt.Errorf("paper entry rejected: %s", reason)
+	}
 	if strings.EqualFold(sig.Direction, "WAIT") || sig.Direction == "" {
-		return 0, fmt.Errorf("WAIT signals are not opened")
+		return reject("WAIT signals are not opened")
+	}
+	if source == "" {
+		source = SourceConsensus
 	}
 
 	t.mu.RLock()
-	openCount := len(t.openPos)
-	maxConc := t.maxConcurrentPositions
+	limits := t.limits
 	riskMult := t.targetRiskMultiple
+	ks := t.killSwitch
 	t.mu.RUnlock()
 
-	if maxConc > 0 && openCount >= maxConc {
-		return 0, fmt.Errorf("max concurrent paper positions (%d) reached", maxConc)
+	composerTrack := isComposer(source)
+	open := t.OpenCount(composerTrack)
+	if composerTrack && limits.MaxComposer > 0 && open >= limits.MaxComposer {
+		return reject(fmt.Sprintf("composer strategies already hold %d open paper positions (paper_trading.max_concurrent_positions %d)", open, limits.MaxComposer))
+	}
+	if !composerTrack && limits.MaxConsensus > 0 && open >= limits.MaxConsensus {
+		return reject(fmt.Sprintf("consensus already holds %d open paper positions (risk.max_positions %d)", open, limits.MaxConsensus))
 	}
 
-	var qty int
-	if t.riskMgr != nil {
-		var err error
-		qty, err = t.riskMgr.CalculatePositionSize(ctx, "options", sig.Premium, sig.StopLoss)
-		if err != nil {
-			return 0, fmt.Errorf("risk sizing rejected: %w", err)
-		}
-		if qty < 1 {
-			return 0, fmt.Errorf("risk sizing returned zero quantity")
-		}
-	} else {
-		qty = 1
+	killActive, killReason := false, ""
+	if ks != nil {
+		killActive, killReason, _ = ks.CheckKillSwitch(ctx)
 	}
-
 	lotSize := sig.LotSize
 	if lotSize <= 0 {
-		lotSize = 75
+		lotSize = clients.ResolveLotSize(ctx, sig.Symbol, "paper entry")
 	}
-	riskPerUnit := sig.Premium - sig.StopLoss
-	if riskPerUnit <= 0 {
-		riskPerUnit = sig.Premium * 0.3
+	if reason := CheckEntry(limits, killActive, killReason, sig.Premium, sig.StopLoss, lotSize); reason != "" {
+		return reject(reason)
 	}
-	target := sig.Premium + riskMult*riskPerUnit
+	const qty = 1 // lots
+	target := sig.Premium + riskMult*(sig.Premium-sig.StopLoss)
 
 	meta := map[string]interface{}{
 		"confidence": sig.Confidence,
@@ -120,6 +238,7 @@ func (t *Trader) OpenPosition(ctx context.Context, sig storage.OptionsSignal) (i
 	for k, v := range sig.Context {
 		meta[k] = v
 	}
+	meta["source"] = source
 
 	pos := storage.PaperPosition{
 		SignalID:       sig.ID,
@@ -153,8 +272,8 @@ func (t *Trader) OpenPosition(ctx context.Context, sig storage.OptionsSignal) (i
 	t.mu.Unlock()
 
 	t.log.Info().Int("position_id", id).Str("symbol", sig.Symbol).Str("type", sig.Direction).
-		Float64("strike", sig.Strike).Float64("premium", sig.Premium).Int("lots", qty).
-		Msg("paper position opened")
+		Float64("strike", sig.Strike).Float64("premium", sig.Premium).Int("lots", qty).Int("units", qty*lotSize).
+		Str("source", source).Msg("paper position opened")
 
 	if t.bus != nil {
 		_ = t.bus.Publish(ctx, eventbus.NewTradeOpenedEvent(sig.Symbol, sig.Direction, qty, sig.Premium))

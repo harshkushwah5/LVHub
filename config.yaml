@@ -111,3 +111,11 @@ lvtrade_bridge:
   callback_url: "http://localhost:8080"
   outbound_retry_count: 3
   outbound_timeout_ms: 10000
+
+# Agent cadence: an agent runs fresh at most once per interval; in between, the research
+# manager reuses its last report for consensus (marked reused, with its age) and stores nothing.
+agents:
+  news_sentiment:
+    min_interval_minutes: 30
+  strategy_tester:
+    min_interval_minutes: 390   # once a session

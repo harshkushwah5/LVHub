@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/harshkushwah5/LVHub/internal/clients"
 )
 
 // InsertOptionsSignal inserts an OptionsSignal into options_signals and returns its ID.
@@ -17,7 +19,7 @@ func (s *Store) InsertOptionsSignal(ctx context.Context, sig OptionsSignal) (int
 	}
 	lotSize := sig.LotSize
 	if lotSize <= 0 {
-		lotSize = 75
+		lotSize = clients.ResolveLotSize(ctx, sig.Symbol, "options_signals insert")
 	}
 	var exp any
 	if !sig.Expiry.IsZero() {
@@ -101,7 +103,7 @@ func (s *Store) InsertOptionsTrade(ctx context.Context, trade OptionsTrade) (int
 		trade.Status = "open"
 	}
 	if trade.LotSize <= 0 {
-		trade.LotSize = 75
+		trade.LotSize = clients.ResolveLotSize(ctx, trade.Symbol, "options_trades insert")
 	}
 	if trade.Lots <= 0 {
 		trade.Lots = 1

@@ -15,6 +15,8 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog"
+
+	"github.com/harshkushwah5/LVHub/internal/clients"
 )
 
 // ResearchReportRow represents a row in research_reports.
@@ -318,7 +320,7 @@ func scanSignals(rows interface {
 func (s *Store) InsertOptionsSnapshot(ctx context.Context, row OptionsSnapshotRow) (int64, error) {
 	lotSize := row.LotSize
 	if lotSize <= 0 {
-		lotSize = 75
+		lotSize = clients.ResolveLotSize(ctx, row.Symbol, "options_chain_snapshots insert")
 	}
 	// One cycle's rows must share one captured_at, or GetLatestOptionsSnapshot (MAX(captured_at)) returns a single row.
 	var capturedAt any
@@ -342,7 +344,7 @@ func (s *Store) GetLatestOptionsSnapshot(ctx context.Context, symbol string) ([]
 	rows, err := s.Pool.Query(
 		ctx,
 		`SELECT id, symbol, expiry, strike, option_type, oi, volume, iv, ltp, change_oi,
-		        COALESCE(bid, 0), COALESCE(ask, 0), COALESCE(spread_pct, 0), COALESCE(lot_size, 75), COALESCE(token, ''), captured_at
+		        COALESCE(bid, 0), COALESCE(ask, 0), COALESCE(spread_pct, 0), COALESCE(lot_size, 0), COALESCE(token, ''), captured_at
 		 FROM options_chain_snapshots
 		 WHERE symbol = $1
 		   AND captured_at = (SELECT MAX(captured_at) FROM options_chain_snapshots WHERE symbol = $1)
@@ -362,6 +364,9 @@ func (s *Store) GetLatestOptionsSnapshot(ctx context.Context, symbol string) ([]
 			&r.Bid, &r.Ask, &r.SpreadPct, &r.LotSize, &r.Token, &r.CapturedAt,
 		); err != nil {
 			return nil, err
+		}
+		if r.LotSize <= 0 {
+			r.LotSize = clients.ResolveLotSize(ctx, r.Symbol, "options_chain_snapshots read")
 		}
 		out = append(out, r)
 	}

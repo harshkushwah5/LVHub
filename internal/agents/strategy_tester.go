@@ -270,14 +270,12 @@ func (a *StrategyTesterAgent) Run(ctx context.Context) (*AgentReport, error) {
 		top = top[:3]
 	}
 
+	// strategy_tester does not vote on market direction: a backtest's average P&L says how a
+	// strategy did over the last sessions, not where the market goes next. Its signals are neutral;
+	// rankings, win rate and average P&L stay in the report data.
 	var sigs []Signal
 	for _, r := range top {
 		dir := "neutral"
-		if r.AvgPnL > 0 {
-			dir = "bullish"
-		} else if r.AvgPnL < 0 {
-			dir = "bearish"
-		}
 		strength := math.Min(1.0, math.Max(0.2, r.WinRate/100.0))
 		sigs = append(sigs, Signal{
 			Type:      "strategy_ranking",

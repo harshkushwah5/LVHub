@@ -53,6 +53,65 @@ type ResearchManager struct {
 	composer             *composer.Composer
 	stateBuilder         *composer.StateBuilder
 	costGuard            *composer.CostGuard
+
+	// Agent cadence: an agent with a minimum interval runs fresh at most once per interval;
+	// in between, its last report is reused for consensus (marked Reused, with its age).
+	cadenceMu   sync.Mutex
+	minInterval map[string]time.Duration
+	lastFresh   map[string]*agents.AgentReport
+	lastFreshAt map[string]time.Time
+	now         func() time.Time
+}
+
+// SetAgentIntervals sets the minimum interval between fresh runs per agent name.
+func (m *ResearchManager) SetAgentIntervals(intervals map[string]time.Duration) {
+	m.cadenceMu.Lock()
+	defer m.cadenceMu.Unlock()
+	m.minInterval = make(map[string]time.Duration, len(intervals))
+	for k, v := range intervals {
+		m.minInterval[k] = v
+	}
+}
+
+// SetClock replaces the manager's clock (tests).
+func (m *ResearchManager) SetClock(now func() time.Time) { m.now = now }
+
+func (m *ResearchManager) clock() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
+// reusableReport returns a copy of the agent's last fresh report, marked reused with its age, when
+// the agent's minimum interval has not passed since that report. Otherwise nil: run it fresh.
+func (m *ResearchManager) reusableReport(name string, now time.Time) *agents.AgentReport {
+	m.cadenceMu.Lock()
+	defer m.cadenceMu.Unlock()
+	iv := m.minInterval[name]
+	last, ok := m.lastFresh[name]
+	if iv <= 0 || !ok || last == nil {
+		return nil
+	}
+	age := now.Sub(m.lastFreshAt[name])
+	if age >= iv {
+		return nil
+	}
+	cp := *last
+	cp.Reused = true
+	cp.AgeSeconds = math.Round(age.Seconds())
+	return &cp
+}
+
+func (m *ResearchManager) rememberFresh(name string, rep *agents.AgentReport, at time.Time) {
+	m.cadenceMu.Lock()
+	defer m.cadenceMu.Unlock()
+	if m.lastFresh == nil {
+		m.lastFresh = map[string]*agents.AgentReport{}
+		m.lastFreshAt = map[string]time.Time{}
+	}
+	m.lastFresh[name] = rep
+	m.lastFreshAt[name] = at
 }
 
 // AttachMTF attaches MTFAnalyzer so RunCycle includes multi-timeframe confluence in consensus.
@@ -108,39 +167,46 @@ func NewResearchManager(
 	}
 }
 
-// EvaluateConsensus checks if >=3 agents agree on direction and avg confidence >= 0.6.
+// EvaluateConsensus finds the majority direction among the agents that vote (bullish or bearish;
+// strategy_tester and any neutral report do not vote). Consensus needs at least 3 agents in that
+// direction and a mean confidence >= 0.6, where the mean is over those agreeing agents only.
+// Both numbers are heuristics, not a validated edge; the scorecard is what measures the agents.
 func EvaluateConsensus(reports []*agents.AgentReport) ConsensusResult {
 	res := ConsensusResult{Reports: reports, Direction: "neutral", Timestamp: time.Now().UTC()}
-	dirCounts := map[string]int{"bullish": 0, "bearish": 0, "neutral": 0}
-	var sumConf float64
-	var valid int
+	count := map[string]int{}
+	confSum := map[string]float64{}
 
 	for _, r := range reports {
 		if r == nil {
 			continue
 		}
-		valid++
-		sumConf += r.Confidence
 		res.Signals = append(res.Signals, r.Signals...)
-		if len(r.Signals) > 0 {
-			dirCounts[r.Signals[0].Direction]++
+		if len(r.Signals) == 0 {
+			continue
 		}
-	}
-	if valid > 0 {
-		res.AvgConfidence = math.Round((sumConf/float64(valid))*1000) / 1000
+		d := r.Signals[0].Direction
+		if d == "bullish" || d == "bearish" {
+			count[d]++
+			confSum[d] += r.Confidence
+		}
 	}
 
 	bestDir := "neutral"
-	bestCnt := 0
-	for d, cnt := range dirCounts {
-		if d != "neutral" && cnt > bestCnt {
-			bestCnt = cnt
-			bestDir = d
-		}
+	switch {
+	case count["bullish"] > count["bearish"]:
+		bestDir = "bullish"
+	case count["bearish"] > count["bullish"]:
+		bestDir = "bearish"
+	}
+	if bestDir == "neutral" {
+		// No majority (no votes, or a tie): nothing to agree on.
+		res.AgreeCount = count["bullish"]
+		return res
 	}
 	res.Direction = bestDir
-	res.AgreeCount = bestCnt
-	if bestCnt >= 3 && res.AvgConfidence >= 0.6 {
+	res.AgreeCount = count[bestDir]
+	res.AvgConfidence = math.Round((confSum[bestDir]/float64(count[bestDir]))*1000) / 1000
+	if res.AgreeCount >= 3 && res.AvgConfidence >= 0.6 {
 		res.ConsensusReached = true
 	}
 	return res
@@ -158,8 +224,14 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 	var mu sync.Mutex
 	reports := make([]*agents.AgentReport, 0, len(m.agents))
 
+	cycleAt := m.clock()
 	for _, ag := range m.agents {
 		agent := ag
+		if reused := m.reusableReport(agent.Name(), cycleAt); reused != nil {
+			// Reused for consensus only: nothing is stored again for it.
+			reports = append(reports, reused)
+			continue
+		}
 		g.Go(func() error {
 			rep, err := agent.Run(gctx)
 			if err != nil {
@@ -170,6 +242,7 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 				log.Warn().Str("agent", agent.Name()).Msg("agent returned nil report")
 				return nil
 			}
+			m.rememberFresh(agent.Name(), rep, cycleAt)
 			mu.Lock()
 			reports = append(reports, rep)
 			mu.Unlock()
@@ -240,7 +313,7 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 							log.Warn().Str("strategy", fs.Spec.Name).Msg("composer paper entry skipped: no fresh options_signal premium")
 							continue
 						}
-						if _, err := m.paperTrader.OpenPosition(ctx, storage.OptionsSignal{
+						if _, err := m.paperTrader.Open(ctx, storage.OptionsSignal{
 							Symbol:     state.Symbol,
 							Direction:  optType,
 							Confidence: fs.Result.Confidence * 100,
@@ -251,7 +324,7 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 							StopLoss:   math.Round(premium*(1.0-slPct)*100) / 100,
 							Reason:     "composer:" + fs.Spec.Name,
 							Context:    map[string]interface{}{"strategy_id": fs.StrategyID, "strategy_name": fs.Spec.Name},
-						}); err != nil {
+						}, "composer:"+fs.Spec.Name); err != nil {
 							log.Warn().Err(err).Str("strategy", fs.Spec.Name).Msg("composer paper entry rejected")
 						}
 					}
@@ -321,7 +394,7 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 			// Paper position opens only AFTER the gate approves, at the gate-approved price.
 			paperPositionID := 0
 			if m.paperTrader != nil && recentOptSig != nil {
-				if pid, err := m.paperTrader.OpenPosition(ctx, *recentOptSig); err == nil {
+				if pid, err := m.paperTrader.Open(ctx, *recentOptSig, paper.SourceConsensus); err == nil {
 					paperPositionID = pid
 				} else {
 					log.Warn().Err(err).Msg("paper entry rejected after gate approval")
@@ -345,11 +418,9 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 	return cons, nil
 }
 
-// Fallback option pricing used only when no options_signal has been stored yet.
-const (
-	defaultFallbackPremium = 100.0
-	defaultFallbackLotSize = 65 // NIFTY lot size per the Angel scrip master
-)
+// Fallback option premium used only when no options_signal has been stored yet. The lot size
+// comes from clients.FallbackLotSize, the one place that knows lot sizes.
+const defaultFallbackPremium = 100.0
 
 // buildOutboundRequest maps an approved gate candidate to the LVTrade full-loop request.
 // The option type comes from the options signal (CE/PE) when available, else from the consensus direction.
@@ -406,7 +477,7 @@ func buildConsensusCandidate(direction string, confidence float64, sig *storage.
 		entryPx = defaultFallbackPremium
 	}
 	if qty <= 0 {
-		qty = defaultFallbackLotSize
+		qty = clients.FallbackLotSize("NIFTY")
 	}
 	if slPx <= 0 || slPx >= entryPx {
 		slPx = math.Round(entryPx*0.7*100) / 100
@@ -431,7 +502,7 @@ func buildConsensusCandidate(direction string, confidence float64, sig *storage.
 // were available and must not be traded.
 func (m *ResearchManager) resolveOptionPricing(ctx context.Context, symbol, optType string, now time.Time) (premium, strike float64, expiry time.Time, lotSize int, priced bool) {
 	premium = defaultFallbackPremium
-	lotSize = defaultFallbackLotSize
+	lotSize = clients.FallbackLotSize(symbol)
 	if m.store == nil {
 		return
 	}
@@ -505,12 +576,13 @@ func usableOptionsSignal(s storage.OptionsSignal, want string, now time.Time, al
 	return s, true
 }
 
-// activePaperPositions is the live open-position count the gate must see (was hard-coded 0).
+// activePaperPositions is the consensus track's open-position count the gate checks against
+// risk.max_positions. Generated strategies have their own limit and cannot crowd it out.
 func (m *ResearchManager) activePaperPositions() int {
 	if m.paperTrader == nil {
 		return 0
 	}
-	return len(m.paperTrader.GetOpenPositions())
+	return m.paperTrader.OpenCount(false)
 }
 
 func (m *ResearchManager) resolveLiveSpot(ctx context.Context, symbol string, reports []*agents.AgentReport) float64 {

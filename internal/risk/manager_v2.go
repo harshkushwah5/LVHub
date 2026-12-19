@@ -76,6 +76,13 @@ func NewManagerV2(store *storage.Store, bus *eventbus.EventBus, limits config.Ri
 	}
 }
 
+// Limits returns the configured risk limits.
+func (rm *RiskManagerV2) Limits() config.RiskLimits {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	return rm.limits
+}
+
 // AttachAudit attaches an append-only audit logger to RiskManagerV2.
 func (rm *RiskManagerV2) AttachAudit(al *audit.Logger) {
 	rm.mu.Lock()
@@ -108,6 +115,9 @@ func (rm *RiskManagerV2) CheckKillSwitch(ctx context.Context) (bool, string, err
 }
 
 // KellyPositionValue computes quarter-Kelly position size capped at MaxPerPosition and scaled by drawdown.
+// It stays available to the API, but nothing sizes with it: a Kelly fraction needs a measured win rate
+// and payoff, and without a registered edge the defaults (win rate 0.55, payoff 1.5) are assumptions.
+// Paper entries are one lot checked against the gate's limits (paper.Trader.Open).
 func (rm *RiskManagerV2) KellyPositionValue(strategyName string) float64 {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
@@ -147,6 +157,7 @@ func (rm *RiskManagerV2) KellyPositionValue(strategyName string) float64 {
 }
 
 // CalculatePositionSize returns trade quantity based on quarter-Kelly sizing and drawdown scaling.
+// Not used for paper entries; see KellyPositionValue.
 func (rm *RiskManagerV2) CalculatePositionSize(ctx context.Context, strategyName string, entryPrice, stopLoss float64) (int, error) {
 	if active, reason, _ := rm.CheckKillSwitch(ctx); active {
 		return 0, fmt.Errorf("kill switch active: %s", reason)

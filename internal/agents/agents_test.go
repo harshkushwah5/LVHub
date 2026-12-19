@@ -82,6 +82,11 @@ func TestMarketTrendAndStrategyAgents(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "strategy_tester", srep.Agent)
 	assert.NotEmpty(t, srep.Signals)
+	// strategy_tester never votes on market direction; its rankings stay in the data.
+	for _, s := range srep.Signals {
+		assert.Equal(t, "neutral", s.Direction)
+	}
+	assert.NotNil(t, srep.Data["rankings"])
 }
 
 func TestOptionsChainScoringKnownInputs(t *testing.T) {

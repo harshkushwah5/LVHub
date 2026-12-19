@@ -87,6 +87,9 @@ type Config struct {
 	Risk                   RiskConfig               `mapstructure:"risk"`
 	Composer               ComposerConfig           `mapstructure:"composer"`
 	ComposerAutomation     ComposerAutomationConfig `mapstructure:"-"`
+	// AgentMinIntervalMinutes: agents.<name>.min_interval_minutes. An agent runs fresh at most once
+	// per interval; in between its last report is reused for consensus.
+	AgentMinIntervalMinutes map[string]int `mapstructure:"-"`
 }
 
 // Load reads .env (via Viper) and config.yaml, applying environment overrides.
@@ -121,6 +124,8 @@ func Load(configPaths ...string) (*Config, error) {
 	v.SetDefault("composer_automation.rollback.max_consecutive_losses", 3)
 	v.SetDefault("composer_automation.cost_guard.max_cycle_ms", 5000)
 	v.SetDefault("composer_automation.cost_guard.throttle_duration_hours", 1)
+	v.SetDefault("agents.news_sentiment.min_interval_minutes", 30)
+	v.SetDefault("agents.strategy_tester.min_interval_minutes", 390)
 	v.SetDefault("risk.max_capital", 15000.0)
 	v.SetDefault("risk.max_per_position", 6500.0)
 	v.SetDefault("risk.max_positions", 3)
@@ -216,6 +221,10 @@ func Load(configPaths ...string) (*Config, error) {
 		MaxConsecutiveLosses:        v.GetInt("composer_automation.rollback.max_consecutive_losses"),
 		MaxCycleMs:                  v.GetInt64("composer_automation.cost_guard.max_cycle_ms"),
 		ThrottleDurationHours:       v.GetInt("composer_automation.cost_guard.throttle_duration_hours"),
+	}
+	cfg.AgentMinIntervalMinutes = map[string]int{
+		"news_sentiment":  v.GetInt("agents.news_sentiment.min_interval_minutes"),
+		"strategy_tester": v.GetInt("agents.strategy_tester.min_interval_minutes"),
 	}
 	if len(cfg.Strategies) == 0 {
 		cfg.Strategies = []StrategyConfig{

@@ -392,13 +392,13 @@ func ComputeSpreadPct(bid, ask float64) float64 {
 // LotSizeForSymbol is the fallback lot size when the scrip master has none: 30 for BANKNIFTY, 65 for NIFTY.
 // It logs a warning, because these constants go stale whenever the exchange revises lot sizes.
 func LotSizeForSymbol(symbol string) int {
-	lot := 65
-	if strings.EqualFold(symbol, "BANKNIFTY") {
-		lot = 30
-	}
+	lot := clients.FallbackLotSize(symbol)
 	log.Warn().Str("symbol", symbol).Int("lot_size", lot).Msg("options_chain using fallback lot size; scrip master lot size unavailable")
 	return lot
 }
+
+// NFOMaster returns the agent's scrip master, so other code can resolve lot sizes from it.
+func (a *OptionsChainAgent) NFOMaster() *clients.NFOMaster { return a.nfoMaster }
 
 // resolveLotSize prefers the scrip master's lot size and falls back to LotSizeForSymbol.
 func (a *OptionsChainAgent) resolveLotSize(ctx context.Context, symbol string) int {

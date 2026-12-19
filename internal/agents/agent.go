@@ -22,6 +22,10 @@ type AgentReport struct {
 	Signals    []Signal               `json:"signals"`
 	Confidence float64                `json:"confidence"`
 	Timestamp  time.Time              `json:"timestamp"`
+	// Reused is set when the manager reused this agent's last fresh report for consensus instead
+	// of running it again (agent cadence); AgeSeconds is that report's age.
+	Reused     bool    `json:"reused,omitempty"`
+	AgeSeconds float64 `json:"age_seconds,omitempty"`
 }
 
 // Agent is implemented by all LVHub research agents.
