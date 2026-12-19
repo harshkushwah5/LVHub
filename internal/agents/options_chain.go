@@ -657,10 +657,18 @@ func (a *OptionsChainAgent) Run(ctx context.Context) (*AgentReport, error) {
 			ivHist, _ = a.store.GetHistoricalIVSeries(ctx, sym, 100)
 			liveIV, _ := a.store.GetIVHistory(ctx, sym, 20)
 			ivHist = append(ivHist, liveIV...)
+			// Every fetched contract is stored on every fresh run, whatever the signal (WAIT included):
+			// this table is the project's only option price history.
+			failed := 0
 			for _, oq := range quotes {
 				row := BuildOptionsSnapshot(sym, storeExp, oq, lotSize)
 				row.CapturedAt = now // one timestamp per cycle, so the next cycle can read the whole snapshot back
-				_, _ = a.store.InsertOptionsSnapshot(ctx, row)
+				if _, err := a.store.InsertOptionsSnapshot(ctx, row); err != nil {
+					failed++
+				}
+			}
+			if failed > 0 {
+				log.Warn().Str("symbol", sym).Int("failed", failed).Int("contracts", len(quotes)).Msg("options_chain snapshot rows not stored")
 			}
 		}
 

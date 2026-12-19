@@ -647,11 +647,13 @@ func (h *Handlers) ExportSignalsCSV(c *fiber.Ctx) error {
 	return c.SendString(buf.String())
 }
 
-// ExportOptionsCSV handles GET /api/export/options?symbol=NIFTY.
+// ExportOptionsCSV handles GET /api/export/options?symbol=NIFTY[&from=YYYY-MM-DD&to=YYYY-MM-DD].
+// Without a range it returns the latest cycle.
 func (h *Handlers) ExportOptionsCSV(c *fiber.Ctx) error {
 	sym := strings.ToUpper(c.Query("symbol", "NIFTY"))
+	from, to := parseDateRange(c)
 	var buf bytes.Buffer
-	if err := reports.ExportOptionsSnapshots(c.Context(), h.store, sym, &buf); err != nil {
+	if _, err := reports.ExportOptionsSnapshots(c.Context(), h.store, sym, from, to, &buf); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	c.Set("Content-Type", "text/csv")

@@ -13,6 +13,7 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog"
 
@@ -354,6 +355,28 @@ func (s *Store) GetLatestOptionsSnapshot(ctx context.Context, symbol string) ([]
 	if err != nil {
 		return nil, err
 	}
+	return s.scanOptionsSnapshots(ctx, rows)
+}
+
+// GetOptionsSnapshotsRange returns every snapshot row for symbol captured in [from, to], oldest
+// cycle first. It reads the (symbol, captured_at) index.
+func (s *Store) GetOptionsSnapshotsRange(ctx context.Context, symbol string, from, to time.Time) ([]OptionsSnapshotRow, error) {
+	rows, err := s.Pool.Query(
+		ctx,
+		`SELECT id, symbol, expiry, strike, option_type, oi, volume, iv, ltp, change_oi,
+		        COALESCE(bid, 0), COALESCE(ask, 0), COALESCE(spread_pct, 0), COALESCE(lot_size, 0), COALESCE(token, ''), captured_at
+		 FROM options_chain_snapshots
+		 WHERE symbol = $1 AND captured_at BETWEEN $2 AND $3
+		 ORDER BY captured_at ASC, expiry ASC, strike ASC, option_type ASC`,
+		symbol, from, to,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return s.scanOptionsSnapshots(ctx, rows)
+}
+
+func (s *Store) scanOptionsSnapshots(ctx context.Context, rows pgx.Rows) ([]OptionsSnapshotRow, error) {
 	defer rows.Close()
 
 	var out []OptionsSnapshotRow

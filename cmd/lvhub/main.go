@@ -50,7 +50,7 @@ func main() {
 	redactor := logging.NewSecretRedactor()
 	log.Logger = log.Output(logging.NewRedactingWriter(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: "15:04:05"}, redactor)).Hook(redactor)
 
-	const usage = "Usage: lvhub <serve|run|migrate|backfill|scorecard [--days N]|freeze-risk --reason TEXT [--allow-looser-risk]>"
+	const usage = "Usage: lvhub <serve|run|migrate|backfill|scorecard [--days N]|freeze-risk --reason TEXT [--allow-looser-risk]|export-options --symbol S --from D --to D --out F>"
 	if len(os.Args) < 2 {
 		fmt.Println(usage)
 		os.Exit(1)
@@ -59,6 +59,7 @@ func main() {
 	subcmd := os.Args[1]
 	scorecardDays := 30
 	freezeReason := ""
+	var exportSymbol, exportFrom, exportTo, exportOut string
 	allowLooser := false
 	switch subcmd {
 	case "serve", "run", "migrate", "backfill":
@@ -70,6 +71,17 @@ func main() {
 		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
 		fs.IntVar(&scorecardDays, "days", 30, "days of predictions to score")
 		_ = fs.Parse(os.Args[2:])
+	case "export-options":
+		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
+		fs.StringVar(&exportSymbol, "symbol", "NIFTY", "NIFTY or BANKNIFTY")
+		fs.StringVar(&exportFrom, "from", "", "first IST date, YYYY-MM-DD")
+		fs.StringVar(&exportTo, "to", "", "last IST date, YYYY-MM-DD (inclusive)")
+		fs.StringVar(&exportOut, "out", "", "CSV file to write")
+		_ = fs.Parse(os.Args[2:])
+		if exportFrom == "" || exportTo == "" || exportOut == "" {
+			fmt.Println("export-options needs --from, --to and --out")
+			os.Exit(1)
+		}
 	case "freeze-risk":
 		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
 		fs.StringVar(&freezeReason, "reason", "", "why the risk limits are being frozen (required)")
@@ -149,6 +161,27 @@ func main() {
 
 	if subcmd == "migrate" {
 		log.Info().Msg("PostgreSQL migrations completed")
+		return
+	}
+	if subcmd == "export-options" {
+		// Writes the CSV and exits: no server, no agents.
+		from, err1 := time.ParseInLocation("2006-01-02", exportFrom, ops.IST())
+		to, err2 := time.ParseInLocation("2006-01-02", exportTo, ops.IST())
+		if err1 != nil || err2 != nil || to.Before(from) {
+			log.Fatal().Msg("export-options: --from and --to must be YYYY-MM-DD dates with from <= to")
+		}
+		f, err := os.Create(exportOut)
+		if err != nil {
+			log.Fatal().Err(err).Msg("export-options: cannot create output file")
+		}
+		n, err := reports.ExportOptionsSnapshots(ctx, store, strings.ToUpper(exportSymbol), from, to.Add(24*time.Hour-time.Nanosecond), f)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			log.Fatal().Err(err).Msg("export-options failed")
+		}
+		fmt.Printf("Wrote %d option rows for %s, %s to %s, to %s\n", n, strings.ToUpper(exportSymbol), exportFrom, exportTo, exportOut)
 		return
 	}
 	if subcmd == "scorecard" {
