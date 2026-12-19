@@ -57,6 +57,8 @@ Agent scorecard: every cycle writes each fresh agent call to `agent_predictions`
 
 Option chain history: every fresh `options_chain` run stores one `options_chain_snapshots` row per fetched contract (WAIT cycles included), all with the cycle's `captured_at`. Export a date range with `bin\lvhub.exe export-options --symbol NIFTY --from 2026-12-18 --to 2026-12-18 --out nifty.csv` (IST dates, inclusive) or `GET /api/export/options?symbol=NIFTY&from=...&to=...`. Cycles join on (expiry, strike, option type).
 
+Consensus: `consensus.mode: equal` (one vote per agent) is the live rule. A score-weighted consensus (weight = an agent's 30-minute NIFTY Wilson lower bound minus 0.50, only with a "skill" verdict for its current version) is computed every cycle in shadow and recorded as `consensus_scored`; with no agent showing skill it is never reached. Switching to `scored` is frozen with the risk limits (see below).
+
 Risk limits are frozen in `config/frozen_risk.json`; every freeze is appended to `docs/risk_changes.jsonl`. At start, a limit under `risk:` or `paper_trading.max_concurrent_positions` that is higher than the frozen value stops LVHub from starting (with a Telegram alert); a lower one starts with a warning. To change limits on purpose, edit `config.yaml` and run `bin\lvhub.exe freeze-risk --reason "<why>"` (add `--allow-looser-risk` for a higher value).
 
 Nothing changes itself: the 15:45 learning review only proposes parameter promotions and A/B conclusions, scheduled strategy generation is off (turn it on with the composer resume command once the base loop has two clean weeks), and the promoter's automatic retire / recommend_live changes go to the audit log. Going live stays a human command.

@@ -29,23 +29,40 @@ type Limits struct {
 	MaxConcurrentPositions int     `json:"paper_trading.max_concurrent_positions"`
 }
 
-// Frozen is the content of config/frozen_risk.json.
+// Frozen is the content of config/frozen_risk.json. ConsensusMode (consensus.mode) is frozen with
+// the limits because switching it changes what opens paper trades; an empty value means "equal".
 type Frozen struct {
-	Limits Limits `json:"limits"`
-	Date   string `json:"date"`
-	Reason string `json:"reason"`
-	Build  string `json:"build,omitempty"`
+	Limits        Limits `json:"limits"`
+	ConsensusMode string `json:"consensus_mode"`
+	Date          string `json:"date"`
+	Reason        string `json:"reason"`
+	Build         string `json:"build,omitempty"`
+}
+
+// ModeEqual is the default consensus mode; ModeScored needs --allow-looser-risk to freeze.
+const (
+	ModeEqual  = "equal"
+	ModeScored = "scored"
+)
+
+func normMode(m string) string {
+	if m == "" {
+		return ModeEqual
+	}
+	return m
 }
 
 // Change is one line of docs/risk_changes.jsonl.
 type Change struct {
-	At          string  `json:"at"`
-	Reason      string  `json:"reason"`
-	Build       string  `json:"build,omitempty"`
-	Previous    *Limits `json:"previous"`
-	New         Limits  `json:"new"`
-	Looser      []Diff  `json:"looser,omitempty"`
-	AllowLooser bool    `json:"allow_looser_risk"`
+	At           string  `json:"at"`
+	Reason       string  `json:"reason"`
+	Build        string  `json:"build,omitempty"`
+	Previous     *Limits `json:"previous"`
+	New          Limits  `json:"new"`
+	PreviousMode string  `json:"previous_consensus_mode,omitempty"`
+	NewMode      string  `json:"consensus_mode"`
+	Looser       []Diff  `json:"looser,omitempty"`
+	AllowLooser  bool    `json:"allow_looser_risk"`
 }
 
 // Diff is one limit that differs between effective and frozen.
@@ -110,36 +127,44 @@ const Command = `bin\lvhub.exe freeze-risk --reason "<why the limits changed>" -
 
 // Verdict is the result of the start-up check.
 type Verdict struct {
-	Frozen *Frozen
-	Looser []Diff
-	Other  []Diff
+	Frozen      *Frozen
+	Looser      []Diff
+	Other       []Diff
+	ModeChanged bool // consensus.mode differs from the frozen one
 }
 
-// Refuse reports whether LVHub must not start.
-func (v Verdict) Refuse() bool { return len(v.Looser) > 0 }
+// Refuse reports whether LVHub must not start: a looser limit, or a consensus mode that was not
+// recorded with freeze-risk.
+func (v Verdict) Refuse() bool { return len(v.Looser) > 0 || v.ModeChanged }
 
-// Check compares the effective limits with the frozen file.
-func Check(path string, effective Limits) (Verdict, error) {
+// Check compares the effective limits and consensus mode with the frozen file.
+func Check(path string, effective Limits, mode string) (Verdict, error) {
 	f, err := Load(path)
 	if err != nil {
 		return Verdict{}, err
 	}
 	looser, other := Compare(effective, f.Limits)
-	return Verdict{Frozen: f, Looser: looser, Other: other}, nil
+	return Verdict{Frozen: f, Looser: looser, Other: other, ModeChanged: normMode(mode) != normMode(f.ConsensusMode)}, nil
 }
 
 // Freeze writes effective as the new frozen limits and appends the change to the log. A looser
 // value than the current freeze needs allowLooser.
-func Freeze(frozenPath, logPath string, effective Limits, reason, build string, allowLooser bool, now time.Time) (Change, error) {
+func Freeze(frozenPath, logPath string, effective Limits, mode, reason, build string, allowLooser bool, now time.Time) (Change, error) {
 	if reason == "" {
 		return Change{}, errors.New("--reason is required")
 	}
+	mode = normMode(mode)
+	if mode != ModeEqual && mode != ModeScored {
+		return Change{}, fmt.Errorf("consensus.mode %q is not equal or scored", mode)
+	}
 	var previous *Limits
 	var looser []Diff
+	previousMode := ""
 	cur, err := Load(frozenPath)
 	switch {
 	case err == nil:
 		previous = &cur.Limits
+		previousMode = normMode(cur.ConsensusMode)
 		looser, _ = Compare(effective, cur.Limits)
 		if len(looser) > 0 && !allowLooser {
 			return Change{}, fmt.Errorf("looser than the current freeze (%v): pass --allow-looser-risk to accept", looser)
@@ -147,8 +172,12 @@ func Freeze(frozenPath, logPath string, effective Limits, reason, build string, 
 	case !errors.Is(err, ErrNotFrozen):
 		return Change{}, err
 	}
+	if mode == ModeScored && previousMode != ModeScored && !allowLooser {
+		return Change{}, errors.New("switching consensus.mode to scored: pass --allow-looser-risk to accept")
+	}
 	at := now.UTC().Format(time.RFC3339)
-	ch := Change{At: at, Reason: reason, Build: build, Previous: previous, New: effective, Looser: looser, AllowLooser: allowLooser}
+	ch := Change{At: at, Reason: reason, Build: build, Previous: previous, New: effective, PreviousMode: previousMode,
+		NewMode: mode, Looser: looser, AllowLooser: allowLooser}
 
 	// Append to the log first: a freeze without its log line must never exist.
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
@@ -170,7 +199,7 @@ func Freeze(frozenPath, logPath string, effective Limits, reason, build string, 
 	if err := os.MkdirAll(filepath.Dir(frozenPath), 0o755); err != nil {
 		return Change{}, err
 	}
-	out, _ := json.MarshalIndent(Frozen{Limits: effective, Date: at, Reason: reason, Build: build}, "", "  ")
+	out, _ := json.MarshalIndent(Frozen{Limits: effective, ConsensusMode: mode, Date: at, Reason: reason, Build: build}, "", "  ")
 	tmp := frozenPath + ".tmp"
 	if err := os.WriteFile(tmp, append(out, '\n'), 0o644); err != nil {
 		return Change{}, err

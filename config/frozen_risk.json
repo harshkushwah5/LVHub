@@ -7,7 +7,8 @@
     "daily_loss_limit": 2000,
     "paper_trading.max_concurrent_positions": 3
   },
-  "date": "2026-12-19T22:03:30Z",
-  "reason": "initial freeze 2026-12-20",
-  "build": "a597e0c-dirty (2026-12-19T22:03:28Z)"
+  "consensus_mode": "equal",
+  "date": "2026-12-19T22:08:10Z",
+  "reason": "record consensus mode equal with the limits 2026-12-20",
+  "build": "8d83349-dirty (2026-12-19T22:08:08Z)"
 }

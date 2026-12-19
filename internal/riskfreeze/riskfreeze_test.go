@@ -63,15 +63,15 @@ func TestFreezeAndCheck(t *testing.T) {
 	fp, lp := paths(t)
 	now := time.Date(2026, 12, 20, 3, 30, 0, 0, time.UTC)
 
-	_, err := Check(fp, shipped)
+	_, err := Check(fp, shipped, "equal")
 	assert.True(t, errors.Is(err, ErrNotFrozen))
 
-	_, err = Freeze(fp, lp, shipped, "", "b", false, now)
+	_, err = Freeze(fp, lp, shipped, "equal", "", "b", false, now)
 	assert.Error(t, err, "a reason is required")
 
-	_, err = Freeze(fp, lp, shipped, "initial freeze 2026-12-20", "b", false, now)
+	_, err = Freeze(fp, lp, shipped, "equal", "initial freeze 2026-12-20", "b", false, now)
 	require.NoError(t, err)
-	v, err := Check(fp, shipped)
+	v, err := Check(fp, shipped, "equal")
 	require.NoError(t, err)
 	assert.False(t, v.Refuse())
 	assert.Equal(t, "initial freeze 2026-12-20", v.Frozen.Reason)
@@ -79,32 +79,67 @@ func TestFreezeAndCheck(t *testing.T) {
 	// Looser at start: refused.
 	loose := shipped
 	loose.MaxRiskPerTrade = 1000
-	v, err = Check(fp, loose)
+	v, err = Check(fp, loose, "equal")
 	require.NoError(t, err)
 	assert.True(t, v.Refuse())
 
 	// Tighter at start: starts, with a difference to warn about.
 	tight := shipped
 	tight.MaxCapital = 10000
-	v, _ = Check(fp, tight)
+	v, _ = Check(fp, tight, "equal")
 	assert.False(t, v.Refuse())
 	assert.Len(t, v.Other, 1)
 
 	// Freezing a looser value needs the flag; without it nothing is written.
-	_, err = Freeze(fp, lp, loose, "raise risk", "b", false, now)
+	_, err = Freeze(fp, lp, loose, "equal", "raise risk", "b", false, now)
 	assert.Error(t, err)
 	assert.Len(t, logLines(t, lp), 1)
-	ch, err := Freeze(fp, lp, loose, "raise risk", "b", true, now.Add(time.Hour))
+	ch, err := Freeze(fp, lp, loose, "equal", "raise risk", "b", true, now.Add(time.Hour))
 	require.NoError(t, err)
 	assert.Len(t, ch.Looser, 1)
-	v, _ = Check(fp, loose)
+	v, _ = Check(fp, loose, "equal")
 	assert.False(t, v.Refuse())
 
 	// A tighter freeze needs no flag. The log only grows.
-	_, err = Freeze(fp, lp, tight, "lower capital", "b", false, now.Add(2*time.Hour))
+	_, err = Freeze(fp, lp, tight, "equal", "lower capital", "b", false, now.Add(2*time.Hour))
 	require.NoError(t, err)
 	lines := logLines(t, lp)
 	require.Len(t, lines, 3)
 	assert.Nil(t, lines[0].Previous)
 	assert.Equal(t, 1000.0, lines[2].Previous.MaxRiskPerTrade)
+}
+
+func TestConsensusModeIsFrozenWithTheLimits(t *testing.T) {
+	fp, lp := paths(t)
+	now := time.Date(2026, 12, 20, 3, 30, 0, 0, time.UTC)
+	_, err := Freeze(fp, lp, shipped, "", "initial freeze 2026-12-20", "b", false, now)
+	require.NoError(t, err)
+	f, _ := Load(fp)
+	assert.Equal(t, "equal", f.ConsensusMode)
+
+	// Switching to scored in config.yaml alone refuses to start.
+	v, err := Check(fp, shipped, "scored")
+	require.NoError(t, err)
+	assert.True(t, v.ModeChanged)
+	assert.True(t, v.Refuse())
+
+	// Recording the switch needs --allow-looser-risk and lands in the log.
+	_, err = Freeze(fp, lp, shipped, "scored", "switch to scored", "b", false, now)
+	assert.Error(t, err)
+	ch, err := Freeze(fp, lp, shipped, "scored", "switch to scored", "b", true, now)
+	require.NoError(t, err)
+	assert.Equal(t, "equal", ch.PreviousMode)
+	assert.Equal(t, "scored", ch.NewMode)
+	v, _ = Check(fp, shipped, "scored")
+	assert.False(t, v.Refuse())
+
+	// Going back to equal also has to be recorded, but needs no flag.
+	v, _ = Check(fp, shipped, "")
+	assert.True(t, v.Refuse())
+	_, err = Freeze(fp, lp, shipped, "equal", "back to equal", "b", false, now)
+	require.NoError(t, err)
+	assert.Len(t, logLines(t, lp), 3)
+
+	_, err = Freeze(fp, lp, shipped, "weighted", "typo", "b", true, now)
+	assert.Error(t, err)
 }

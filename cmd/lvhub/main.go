@@ -102,19 +102,22 @@ func main() {
 		MaxConcurrentPositions: cfg.MaxConcurrentPositions,
 	}
 	if subcmd == "freeze-risk" {
-		ch, err := riskfreeze.Freeze(riskfreeze.DefaultFrozenPath, riskfreeze.DefaultLogPath, effectiveRisk, freezeReason, ops.Build(), allowLooser, time.Now())
+		ch, err := riskfreeze.Freeze(riskfreeze.DefaultFrozenPath, riskfreeze.DefaultLogPath, effectiveRisk, cfg.ConsensusMode, freezeReason, ops.Build(), allowLooser, time.Now())
 		if err != nil {
 			fmt.Println("freeze-risk refused:", err)
 			os.Exit(1)
 		}
-		fmt.Printf("Risk limits frozen at %s (%s): %+v\n", ch.At, ch.Reason, ch.New)
+		fmt.Printf("Risk limits frozen at %s (%s): %+v, consensus mode %s\n", ch.At, ch.Reason, ch.New, ch.NewMode)
 		return
 	}
 	if err := cfg.ValidateSecrets(); err != nil {
 		log.Fatal().Err(err).Msg("secret validation failed")
 	}
 	if subcmd == "serve" || subcmd == "run" {
-		checkFrozenRisk(cfg.TelegramBotToken, cfg.TelegramChatID, effectiveRisk)
+		if cfg.ConsensusMode != "" && cfg.ConsensusMode != manager.ConsensusModeEqual && cfg.ConsensusMode != manager.ConsensusModeScored {
+			log.Fatal().Str("consensus_mode", cfg.ConsensusMode).Msg("consensus.mode must be equal or scored")
+		}
+		checkFrozenRisk(cfg.TelegramBotToken, cfg.TelegramChatID, effectiveRisk, cfg.ConsensusMode)
 	}
 
 	dbSSL := strings.Contains(cfg.DatabaseURL, "sslmode=require") || strings.Contains(cfg.DatabaseURL, "sslmode=verify-full")
@@ -321,6 +324,7 @@ func main() {
 			cfg.Risk.MaxRiskPerTrade, cfg.Risk.DailyLossLimit, cfg.MaxConcurrentPositions),
 	}, nil)
 	mgr.SetAgentObserver(monitor.AgentRun)
+	mgr.SetConsensus(cfg.ConsensusMode, store)
 	ledger := scorecard.NewLedger(store)
 	mgr.AttachLedger(ledger)
 
@@ -623,7 +627,7 @@ func isNSEMarketHours(now time.Time) bool { return ops.MarketOpen(now) }
 // checkFrozenRisk compares the effective risk limits with config/frozen_risk.json. A looser limit
 // refuses to start, with a Telegram alert and the command to run; any other difference starts with
 // a warning and one Telegram message.
-func checkFrozenRisk(token, chatID string, effective riskfreeze.Limits) {
+func checkFrozenRisk(token, chatID string, effective riskfreeze.Limits, mode string) {
 	notify := func(text string) {
 		if token == "" || chatID == "" {
 			return
@@ -632,7 +636,7 @@ func checkFrozenRisk(token, chatID string, effective riskfreeze.Limits) {
 		defer cancel()
 		_ = clients.NewTelegramClient(token, "", nil).SendMessage(ctx, chatID, text)
 	}
-	v, err := riskfreeze.Check(riskfreeze.DefaultFrozenPath, effective)
+	v, err := riskfreeze.Check(riskfreeze.DefaultFrozenPath, effective, mode)
 	if errors.Is(err, riskfreeze.ErrNotFrozen) {
 		log.Warn().Str("command", riskfreeze.Command).Msg("risk limits are not frozen; run freeze-risk")
 		return
@@ -641,7 +645,11 @@ func checkFrozenRisk(token, chatID string, effective riskfreeze.Limits) {
 		log.Fatal().Err(err).Msg("reading frozen risk limits failed")
 	}
 	if v.Refuse() {
-		msg := fmt.Sprintf("LVHub refused to start: risk limits looser than frozen (%v). If this is intended, run: %s", v.Looser, riskfreeze.Command)
+		why := fmt.Sprintf("risk limits looser than frozen (%v)", v.Looser)
+		if v.ModeChanged {
+			why = fmt.Sprintf("consensus.mode %q is not the frozen %q", mode, v.Frozen.ConsensusMode)
+		}
+		msg := fmt.Sprintf("LVHub refused to start: %s. If this is intended, run: %s", why, riskfreeze.Command)
 		notify(msg)
 		fmt.Println(msg)
 		log.Fatal().Interface("looser", v.Looser).Msg("risk limits looser than frozen")

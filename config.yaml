@@ -119,3 +119,11 @@ agents:
     min_interval_minutes: 30
   strategy_tester:
     min_interval_minutes: 390   # once a session
+
+# Consensus rule. "equal" (one vote per agent) is live. "scored" weighs agents by their scorecard
+# and is computed every cycle in shadow (ledger agent consensus_scored) with no effect on trades.
+# Switching is Harsh's call: change it here and record it with
+#   bin\lvhub.exe freeze-risk --reason "<why>" --allow-looser-risk
+# or LVHub refuses to start.
+consensus:
+  mode: equal

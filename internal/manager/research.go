@@ -60,6 +60,8 @@ type ResearchManager struct {
 	cadenceMu     sync.Mutex
 	agentObserver func(name string, err error)
 	ledger        *scorecard.Ledger
+	consensusMode string
+	weights       *weightSource
 	minInterval   map[string]time.Duration
 	lastFresh     map[string]*agents.AgentReport
 	lastFreshAt   map[string]time.Time
@@ -73,6 +75,16 @@ func (m *ResearchManager) SetAgentIntervals(intervals map[string]time.Duration) 
 	m.minInterval = make(map[string]time.Duration, len(intervals))
 	for k, v := range intervals {
 		m.minInterval[k] = v
+	}
+}
+
+// SetConsensus sets consensus.mode ("equal" or "scored") and the scorecard the scored consensus
+// reads its weights from. In equal mode the scored decision is only computed and recorded (shadow);
+// in scored mode it replaces the equal-vote consensus.
+func (m *ResearchManager) SetConsensus(mode string, store scorecard.Store) {
+	m.consensusMode = mode
+	if store != nil {
+		m.weights = &weightSource{store: store, days: 90, refreshEvery: 30 * time.Minute}
 	}
 }
 
@@ -294,8 +306,21 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 		}
 	}
 
+	var scoredRows []storage.AgentPrediction
+	if m.weights != nil {
+		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		scored := ScoreConsensus(cycleDirections(reports, mtfForLedger), m.weights.get(wctx, m.clock()))
+		cancel()
+		if m.consensusMode == ConsensusModeScored {
+			cons = scored.asConsensus(cons)
+		}
+		if scored.Reached {
+			scoredRows = append(scoredRows, scoredRow(cycleAt, scored, reports))
+		}
+	}
+
 	if m.ledger != nil {
-		m.ledger.Record(ctx, buildCycleRows(cycleAt, reports, mtfForLedger, cons))
+		m.ledger.Record(ctx, append(buildCycleRows(cycleAt, reports, mtfForLedger, cons), scoredRows...))
 		m.ledger.ScoreMatured(ctx, m.clock())
 	}
 
