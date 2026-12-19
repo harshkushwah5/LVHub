@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+
+	"github.com/harshkushwah5/LVHub/internal/audit"
 )
 
 // Promoter reviews active virtual strategies daily and retires underperformers or recommends winners.
@@ -17,7 +19,16 @@ type Promoter struct {
 	maxActive       int
 	minEdgePct      float64
 	pValueThreshold float64
+	audit           *audit.Logger
 	log             zerolog.Logger
+}
+
+// AttachAudit records every status change the promoter makes in the audit log.
+func (p *Promoter) AttachAudit(al *audit.Logger) { p.audit = al }
+
+func (p *Promoter) record(ctx context.Context, action string, strategyID int, reason string) {
+	p.audit.Record(ctx, action, "composer:promoter", fmt.Sprintf("strategy_id=%d", strategyID),
+		map[string]interface{}{"reason": reason}, "ok")
 }
 
 // NewPromoter constructs a Promoter with default Day 4 thresholds (50 trades, 10 max active, 5% edge, p < 0.05).
@@ -70,22 +81,28 @@ func (p *Promoter) Review(ctx context.Context) error {
 			continue
 		}
 
+		// The edge and p-value thresholds are heuristics, not a validated edge.
 		if perf.BaselineDelta < -p.minEdgePct {
-			_ = p.store.UpdateStrategyStatus(ctx, strat.ID, "retired",
-				fmt.Sprintf("underperforms baseline by %.1f%% over 30d", perf.BaselineDelta*100))
+			reason := fmt.Sprintf("underperforms baseline by %.1f%% over 30d", perf.BaselineDelta*100)
+			if err := p.store.UpdateStrategyStatus(ctx, strat.ID, "retired", reason); err == nil {
+				p.record(ctx, "composer_retired", strat.ID, reason)
+			}
 			p.log.Info().Int("strategy_id", strat.ID).Msg("strategy retired")
 			continue
 		}
 
 		if perf.BaselineDelta > p.minEdgePct && perf.PValue < p.pValueThreshold {
-			_ = p.store.UpdateStrategyStatus(ctx, strat.ID, "recommend_live",
-				fmt.Sprintf("edge %.1f%% p=%.3f over %d trades", perf.BaselineDelta*100, perf.PValue, perf.PaperTrades))
+			reason := fmt.Sprintf("edge %.1f%% p=%.3f over %d trades", perf.BaselineDelta*100, perf.PValue, perf.PaperTrades)
+			if err := p.store.UpdateStrategyStatus(ctx, strat.ID, "recommend_live", reason); err == nil {
+				p.record(ctx, "composer_recommend_live", strat.ID, reason)
+			}
 		}
 	}
 	return nil
 }
 
-// PromoteToLive promotes a recommend_live strategy to live (operator-triggered in Day 4).
+// PromoteToLive promotes a recommend_live strategy to live. Human-only: it is called from the admin
+// API and the Telegram /promote command, which write the audit entry with the person's identity.
 func (p *Promoter) PromoteToLive(ctx context.Context, strategyID int) error {
 	strat, err := p.store.GetStrategyByID(ctx, strategyID)
 	if err != nil {

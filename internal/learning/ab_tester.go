@@ -2,6 +2,7 @@ package learning
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sync"
 
@@ -114,6 +115,22 @@ func (ab *ABTester) CheckSignificance(ctx context.Context, testID int) (*ABResul
 	}
 	ab.mu.Unlock()
 	return EvaluateSignificance(testID, aPnLs, bPnLs), nil
+}
+
+// ProposeConclusion says what ConcludeTest would do, without ending the test or registering a
+// variant: "" when the test would keep running.
+func (ab *ABTester) ProposeConclusion(ctx context.Context, testID int) (string, error) {
+	res, err := ab.CheckSignificance(ctx, testID)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case res.Significant:
+		return fmt.Sprintf("variant %s wins (A n=%d, B n=%d)", res.Winner, res.SamplesA, res.SamplesB), nil
+	case res.SamplesA+res.SamplesB >= 100:
+		return fmt.Sprintf("inconclusive after %d samples", res.SamplesA+res.SamplesB), nil
+	}
+	return "", nil
 }
 
 // ConcludeTest ends the test if significant or >=100 samples, promoting the winning variant.

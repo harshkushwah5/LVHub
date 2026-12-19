@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -37,6 +38,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/realtime"
 	"github.com/harshkushwah5/LVHub/internal/reports"
 	"github.com/harshkushwah5/LVHub/internal/risk"
+	"github.com/harshkushwah5/LVHub/internal/riskfreeze"
 	"github.com/harshkushwah5/LVHub/internal/scorecard"
 	"github.com/harshkushwah5/LVHub/internal/session"
 	"github.com/harshkushwah5/LVHub/internal/storage"
@@ -48,7 +50,7 @@ func main() {
 	redactor := logging.NewSecretRedactor()
 	log.Logger = log.Output(logging.NewRedactingWriter(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: "15:04:05"}, redactor)).Hook(redactor)
 
-	const usage = "Usage: lvhub <serve|run|migrate|backfill|scorecard [--days N]>"
+	const usage = "Usage: lvhub <serve|run|migrate|backfill|scorecard [--days N]|freeze-risk --reason TEXT [--allow-looser-risk]>"
 	if len(os.Args) < 2 {
 		fmt.Println(usage)
 		os.Exit(1)
@@ -56,6 +58,8 @@ func main() {
 
 	subcmd := os.Args[1]
 	scorecardDays := 30
+	freezeReason := ""
+	allowLooser := false
 	switch subcmd {
 	case "serve", "run", "migrate", "backfill":
 		if subcmd != "backfill" {
@@ -66,6 +70,11 @@ func main() {
 		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
 		fs.IntVar(&scorecardDays, "days", 30, "days of predictions to score")
 		_ = fs.Parse(os.Args[2:])
+	case "freeze-risk":
+		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
+		fs.StringVar(&freezeReason, "reason", "", "why the risk limits are being frozen (required)")
+		fs.BoolVar(&allowLooser, "allow-looser-risk", false, "accept a limit higher than the current freeze")
+		_ = fs.Parse(os.Args[2:])
 	default:
 		fmt.Println(usage)
 		os.Exit(1)
@@ -75,8 +84,25 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("failed loading config")
 	}
+	effectiveRisk := riskfreeze.Limits{
+		MaxCapital: cfg.Risk.MaxCapital, MaxPerPosition: cfg.Risk.MaxPerPosition, MaxPositions: cfg.Risk.MaxPositions,
+		MaxRiskPerTrade: cfg.Risk.MaxRiskPerTrade, DailyLossLimit: cfg.Risk.DailyLossLimit,
+		MaxConcurrentPositions: cfg.MaxConcurrentPositions,
+	}
+	if subcmd == "freeze-risk" {
+		ch, err := riskfreeze.Freeze(riskfreeze.DefaultFrozenPath, riskfreeze.DefaultLogPath, effectiveRisk, freezeReason, ops.Build(), allowLooser, time.Now())
+		if err != nil {
+			fmt.Println("freeze-risk refused:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Risk limits frozen at %s (%s): %+v\n", ch.At, ch.Reason, ch.New)
+		return
+	}
 	if err := cfg.ValidateSecrets(); err != nil {
 		log.Fatal().Err(err).Msg("secret validation failed")
+	}
+	if subcmd == "serve" || subcmd == "run" {
+		checkFrozenRisk(cfg.TelegramBotToken, cfg.TelegramChatID, effectiveRisk)
 	}
 
 	dbSSL := strings.Contains(cfg.DatabaseURL, "sslmode=require") || strings.Contains(cfg.DatabaseURL, "sslmode=verify-full")
@@ -337,6 +363,7 @@ func main() {
 		comp.SetMaxActive(cfg.Composer.MaxActiveStrategies)
 		sb := composer.NewStateBuilder(store)
 		promoter = composer.NewPromoter(comp, store, log.Logger)
+		promoter.AttachAudit(auditLogger)
 		promoter.Configure(
 			cfg.Composer.MinPaperTradesBeforePromotion,
 			cfg.Composer.MaxActiveStrategies,
@@ -559,3 +586,35 @@ func main() {
 func istLocation() *time.Location { return ops.IST() }
 
 func isNSEMarketHours(now time.Time) bool { return ops.MarketOpen(now) }
+
+// checkFrozenRisk compares the effective risk limits with config/frozen_risk.json. A looser limit
+// refuses to start, with a Telegram alert and the command to run; any other difference starts with
+// a warning and one Telegram message.
+func checkFrozenRisk(token, chatID string, effective riskfreeze.Limits) {
+	notify := func(text string) {
+		if token == "" || chatID == "" {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_ = clients.NewTelegramClient(token, "", nil).SendMessage(ctx, chatID, text)
+	}
+	v, err := riskfreeze.Check(riskfreeze.DefaultFrozenPath, effective)
+	if errors.Is(err, riskfreeze.ErrNotFrozen) {
+		log.Warn().Str("command", riskfreeze.Command).Msg("risk limits are not frozen; run freeze-risk")
+		return
+	}
+	if err != nil {
+		log.Fatal().Err(err).Msg("reading frozen risk limits failed")
+	}
+	if v.Refuse() {
+		msg := fmt.Sprintf("LVHub refused to start: risk limits looser than frozen (%v). If this is intended, run: %s", v.Looser, riskfreeze.Command)
+		notify(msg)
+		fmt.Println(msg)
+		log.Fatal().Interface("looser", v.Looser).Msg("risk limits looser than frozen")
+	}
+	if len(v.Other) > 0 {
+		log.Warn().Interface("differences", v.Other).Msg("risk limits differ from the frozen copy (tighter)")
+		notify(fmt.Sprintf("LVHub started with risk limits tighter than frozen: %v. Freeze them with freeze-risk if this is intended.", v.Other))
+	}
+}

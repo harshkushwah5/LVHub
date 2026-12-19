@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/harshkushwah5/LVHub/internal/audit"
 	"github.com/harshkushwah5/LVHub/internal/storage"
 )
 
@@ -205,10 +206,21 @@ func TestComposerRegisterMutateEvaluateAndPromote(t *testing.T) {
 	}
 
 	prom := NewPromoter(c, st, zerolog.Nop())
+	al := audit.NewLogger(nil, zerolog.Nop())
+	prom.AttachAudit(al)
 	require.NoError(t, prom.Review(ctx))
 
 	s1, _ := st.GetStrategyByID(ctx, id1)
 	assert.Equal(t, "recommend_live", s1.Status)
+	// Both automatic status changes are in the audit log.
+	entries, _ := al.Query(ctx, "", time.Time{}, 10)
+	actions := map[string]bool{}
+	for _, e := range entries {
+		actions[e.Action] = true
+		assert.Equal(t, "composer:promoter", e.Actor)
+	}
+	assert.True(t, actions["composer_retired"])
+	assert.True(t, actions["composer_recommend_live"])
 
 	s2, _ := st.GetStrategyByID(ctx, id2)
 	assert.Equal(t, "retired", s2.Status)

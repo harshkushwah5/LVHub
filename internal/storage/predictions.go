@@ -126,3 +126,35 @@ func (s *Store) UpdateAgentPredictionScore(ctx context.Context, p AgentPredictio
 		p.ID, p.Spot30m, p.Move30mPct, p.Outcome30m, p.SpotClose, p.MoveClosePct, p.OutcomeClose, p.ScoredAt)
 	return err
 }
+
+// ClaimClosedPaperPositionsForLearning marks up to limit closed paper positions that the learning
+// statistics have not seen yet as consumed and returns them. Claiming first means a position is
+// counted at most once even if the caller fails halfway.
+func (s *Store) ClaimClosedPaperPositionsForLearning(ctx context.Context, limit int) ([]PaperPosition, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.Pool.Query(ctx,
+		`WITH picked AS (
+		     SELECT p.id FROM paper_positions p
+		     LEFT JOIN learning_consumed_positions c ON c.position_id = p.id
+		     WHERE p.status LIKE 'closed%' AND c.position_id IS NULL
+		     ORDER BY p.closed_at NULLS LAST, p.id
+		     LIMIT $1
+		 ), claimed AS (
+		     INSERT INTO learning_consumed_positions (position_id)
+		     SELECT id FROM picked
+		     ON CONFLICT DO NOTHING
+		     RETURNING position_id
+		 )
+		 SELECT id, COALESCE(signal_id, 0), symbol, option_type, strike, expiry, entry_premium, lot_size, lots,
+		        stop_loss, target, current_premium, unrealized_pnl, realized_pnl, status,
+		        opened_at, closed_at, COALESCE(close_reason, ''), COALESCE(exit_premium, 0), last_tick_at, metadata
+		 FROM paper_positions WHERE id IN (SELECT position_id FROM claimed)
+		 ORDER BY closed_at NULLS LAST, id`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanPaperPositions(rows)
+}

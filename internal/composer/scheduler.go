@@ -120,6 +120,9 @@ func (s *AutoScheduler) retireLongTermLosers(ctx context.Context) (int, error) {
 		if perf.PaperTrades >= 60 && perf.BaselineDelta < -0.08 {
 			if err := s.store.UpdateStrategyStatus(ctx, st.ID, "retired", "weekly cleanup: >=60 trades with edge < -8%"); err == nil {
 				retired++
+				if s.promoter != nil {
+					s.promoter.record(ctx, "composer_retired", st.ID, "weekly cleanup: >=60 trades with edge < -8%")
+				}
 			}
 		}
 	}

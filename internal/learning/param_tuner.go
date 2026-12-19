@@ -97,6 +97,17 @@ func RankAndSelectBest(all []storage.ParamConfig, active *storage.ParamConfig, m
 	return best
 }
 
+// ProposePromotion returns the config EvaluateAndPromote would promote, without promoting it.
+// The >10% rule is a heuristic, not a validated edge.
+func (pt *ParamTuner) ProposePromotion(ctx context.Context, strategyName string, minSamples int) (*storage.ParamConfig, error) {
+	all, err := pt.store.GetAllConfigs(ctx, strategyName)
+	if err != nil {
+		return nil, err
+	}
+	active, _ := pt.store.GetActiveConfig(ctx, strategyName)
+	return RankAndSelectBest(all, active, minSamples), nil
+}
+
 // EvaluateAndPromote checks all variants >= minSamples and promotes the winner if >10% better.
 func (pt *ParamTuner) EvaluateAndPromote(ctx context.Context, strategyName string, minSamples int) (*storage.ParamConfig, error) {
 	all, err := pt.store.GetAllConfigs(ctx, strategyName)

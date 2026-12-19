@@ -1,0 +1,1 @@
+{"at":"2026-12-19T22:03:30Z","reason":"initial freeze 2026-12-20","build":"a597e0c-dirty (2026-12-19T22:03:28Z)","previous":null,"new":{"max_capital":15000,"max_per_position":6500,"max_positions":3,"max_risk_per_trade":750,"daily_loss_limit":2000,"paper_trading.max_concurrent_positions":3},"allow_looser_risk":false}
