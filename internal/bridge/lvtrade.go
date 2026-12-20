@@ -69,6 +69,24 @@ type LVTradeBridge struct {
 	log           zerolog.Logger
 	mu            sync.Mutex
 	sentSignalIDs map[int64]bool
+	onMode        func(enabled, dryRun bool)
+}
+
+// SetModeObserver is told every change of enabled or dry_run made after start (API or Telegram),
+// so the change is recorded in ops_events.
+func (b *LVTradeBridge) SetModeObserver(f func(enabled, dryRun bool)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.onMode = f
+}
+
+func (b *LVTradeBridge) notifyMode() {
+	b.mu.Lock()
+	f, enabled, dryRun := b.onMode, b.enabled, b.dryRun
+	b.mu.Unlock()
+	if f != nil {
+		f(enabled, dryRun)
+	}
 }
 
 // NewLVTradeBridge constructs an LVTradeBridge.
@@ -116,15 +134,17 @@ func (b *LVTradeBridge) Status() (bool, bool) {
 // SetEnabled toggles bridge enabled state.
 func (b *LVTradeBridge) SetEnabled(enabled bool) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.enabled = enabled
+	b.mu.Unlock()
+	b.notifyMode()
 }
 
 // SetDryRun toggles dry-run mode.
 func (b *LVTradeBridge) SetDryRun(dryRun bool) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.dryRun = dryRun
+	b.mu.Unlock()
+	b.notifyMode()
 }
 
 // OutboundRequest describes one approved trade candidate to forward to LVTrade.

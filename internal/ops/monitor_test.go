@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/harshkushwah5/LVHub/internal/storage"
 )
 
 type recSender struct {
@@ -196,4 +198,52 @@ func (b blockingSender) SendMessage(ctx context.Context, _, _ string) error {
 	case <-ctx.Done():
 	}
 	return nil
+}
+
+type recRecorder struct {
+	mu  sync.Mutex
+	evs []storage.OpsEvent
+}
+
+func (r *recRecorder) InsertOpsEvent(_ context.Context, ev storage.OpsEvent) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.evs = append(r.evs, ev)
+	return nil
+}
+
+func (r *recRecorder) kinds() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, e := range r.evs {
+		out = append(out, e.Kind+"/"+e.Event+"/"+e.Subject)
+	}
+	return out
+}
+
+func TestIncidentsStartsAndBridgeModeAreRecorded(t *testing.T) {
+	c := &clock{t: istTime(9, 0)}
+	m := newTestMonitor(&recSender{}, c)
+	rec := &recRecorder{}
+	m.SetRecorder(rec)
+
+	m.Startup()
+	c.t = istTime(9, 30)
+	m.Check() // stall opens
+	m.Check() // once per incident
+	m.CycleCompleted(nil)
+	for i := 0; i < 4; i++ {
+		m.AgentRun("news_sentiment", errors.New("x"))
+	}
+	m.AgentRun("news_sentiment", nil)
+	m.BridgeMode(true, true)
+
+	assert.Equal(t, []string{
+		"start/start/", "stall/open/", "stall/close/",
+		"agent_failure/open/news_sentiment", "agent_failure/close/news_sentiment", "bridge_mode/change/",
+	}, rec.kinds())
+	assert.Equal(t, false, rec.evs[0].Details["bridge_enabled"])
+	assert.Equal(t, true, rec.evs[5].Details["bridge_dry_run"])
+	assert.Equal(t, true, m.Health(true)["bridge_enabled"])
 }

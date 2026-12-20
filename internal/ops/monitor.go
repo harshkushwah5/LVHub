@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+
+	"github.com/harshkushwah5/LVHub/internal/storage"
 )
 
 // Version and BuildTime are set at build time by scripts/build.ps1:
@@ -83,6 +85,12 @@ type agentState struct {
 	lastErrorAt  time.Time
 	failsInARow  int
 	alertedOnDay string
+	incidentOpen bool
+}
+
+// Recorder stores operational events (storage.Store.InsertOpsEvent). Failures are logged only.
+type Recorder interface {
+	InsertOpsEvent(ctx context.Context, ev storage.OpsEvent) error
 }
 
 // Monitor tracks the research loop and sends the operational Telegram messages.
@@ -105,6 +113,48 @@ type Monitor struct {
 	firstCycleSent string
 	stalled        bool
 	agents         map[string]*agentState
+	recorder       Recorder
+}
+
+// SetRecorder stores incidents, starts and bridge mode changes in ops_events from now on.
+func (m *Monitor) SetRecorder(r Recorder) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recorder = r
+}
+
+// record writes one ops event off the caller's goroutine; it never blocks or fails a cycle.
+func (m *Monitor) record(ev storage.OpsEvent) {
+	m.mu.Lock()
+	r := m.recorder
+	m.mu.Unlock()
+	if r == nil {
+		return
+	}
+	if ev.At.IsZero() {
+		ev.At = m.now()
+	}
+	m.dispatch(func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Warn().Interface("panic", rec).Msg("ops event record panicked")
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := r.InsertOpsEvent(ctx, ev); err != nil {
+			log.Warn().Err(err).Str("kind", ev.Kind).Msg("ops event not recorded")
+		}
+	})
+}
+
+// BridgeMode records a change of the LVTrade bridge mode (enable, disable, dry run, live).
+func (m *Monitor) BridgeMode(enabled, dryRun bool) {
+	m.mu.Lock()
+	m.info.BridgeEnabled, m.info.BridgeDryRun = enabled, dryRun
+	m.mu.Unlock()
+	m.record(storage.OpsEvent{Kind: storage.OpsKindBridgeMode, Event: storage.OpsEventChange,
+		Details: map[string]any{"bridge_enabled": enabled, "bridge_dry_run": dryRun}})
 }
 
 // NewMonitor builds a Monitor. sender may be nil (Telegram off).
@@ -166,6 +216,8 @@ func (m *Monitor) Startup() {
 	}
 	m.send(fmt.Sprintf("LVHub started. Build %s. LVTrade bridge: %s. Consensus mode: %s. Risk limits: %s.",
 		Build(), bridge, info.ConsensusMode, info.RiskLimitsText))
+	m.record(storage.OpsEvent{Kind: storage.OpsKindStart, Event: storage.OpsEventStart, Details: map[string]any{
+		"build": Build(), "bridge_enabled": info.BridgeEnabled, "bridge_dry_run": info.BridgeDryRun, "consensus_mode": info.ConsensusMode}})
 }
 
 // AgentRun records one agent's fresh run. A reused report is not a run and is not recorded.
@@ -178,9 +230,14 @@ func (m *Monitor) AgentRun(name string, err error) {
 		m.agents[name] = st
 	}
 	var alert string
+	var events []storage.OpsEvent
 	if err == nil {
 		st.lastSuccess = now
 		st.failsInARow = 0
+		if st.incidentOpen {
+			st.incidentOpen = false
+			events = append(events, storage.OpsEvent{Kind: storage.OpsKindAgentFailure, Event: storage.OpsEventClose, Subject: name})
+		}
 	} else {
 		st.lastError = err.Error()
 		st.lastErrorAt = now
@@ -190,10 +247,18 @@ func (m *Monitor) AgentRun(name string, err error) {
 			st.alertedOnDay = day
 			alert = fmt.Sprintf("LVHub agent %s failed %d fresh runs in a row. Last error: %s", name, st.failsInARow, err.Error())
 		}
+		if st.failsInARow >= AgentFailureAlertAfter && !st.incidentOpen {
+			st.incidentOpen = true
+			events = append(events, storage.OpsEvent{Kind: storage.OpsKindAgentFailure, Event: storage.OpsEventOpen, Subject: name,
+				Details: map[string]any{"error": err.Error(), "fails_in_a_row": st.failsInARow}})
+		}
 	}
 	m.mu.Unlock()
 	if alert != "" {
 		m.send(alert)
+	}
+	for _, ev := range events {
+		m.record(ev)
 	}
 }
 
@@ -217,13 +282,18 @@ func (m *Monitor) CycleCompleted(err error) {
 		m.firstCycleSent = day
 		msgs = append(msgs, fmt.Sprintf("LVHub: first research cycle of %s completed at %s IST.", day, now.In(ist).Format("15:04")))
 	}
+	recovered := false
 	if m.stalled {
 		m.stalled = false
+		recovered = true
 		msgs = append(msgs, fmt.Sprintf("LVHub research loop recovered: cycle completed at %s IST.", now.In(ist).Format("15:04")))
 	}
 	m.mu.Unlock()
 	for _, s := range msgs {
 		m.send(s)
+	}
+	if recovered {
+		m.record(storage.OpsEvent{Kind: storage.OpsKindStall, Event: storage.OpsEventClose})
 	}
 }
 
@@ -258,6 +328,7 @@ func (m *Monitor) Check() {
 	m.mu.Unlock()
 	if alert != "" {
 		m.send(alert)
+		m.record(storage.OpsEvent{Kind: storage.OpsKindStall, Event: storage.OpsEventOpen, Details: map[string]any{"message": alert}})
 	}
 }
 

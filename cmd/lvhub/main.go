@@ -26,6 +26,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/composer"
 	"github.com/harshkushwah5/LVHub/internal/config"
 	"github.com/harshkushwah5/LVHub/internal/correlation"
+	"github.com/harshkushwah5/LVHub/internal/decisions"
 	"github.com/harshkushwah5/LVHub/internal/entry"
 	"github.com/harshkushwah5/LVHub/internal/eventbus"
 	"github.com/harshkushwah5/LVHub/internal/exit"
@@ -50,7 +51,7 @@ func main() {
 	redactor := logging.NewSecretRedactor()
 	log.Logger = log.Output(logging.NewRedactingWriter(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: "15:04:05"}, redactor)).Hook(redactor)
 
-	const usage = "Usage: lvhub <serve|run|migrate|backfill|scorecard [--days N]|freeze-risk --reason TEXT [--allow-looser-risk]|export-options --symbol S --from D --to D --out F>"
+	const usage = "Usage: lvhub <serve|run|migrate|backfill|scorecard [--days N]|freeze-risk --reason TEXT [--allow-looser-risk]|export-options --symbol S --from D --to D --out F|decisions-status [--json]>"
 	if len(os.Args) < 2 {
 		fmt.Println(usage)
 		os.Exit(1)
@@ -60,6 +61,7 @@ func main() {
 	scorecardDays := 30
 	freezeReason := ""
 	var exportSymbol, exportFrom, exportTo, exportOut string
+	decisionsJSON := false
 	allowLooser := false
 	switch subcmd {
 	case "serve", "run", "migrate", "backfill":
@@ -70,6 +72,10 @@ func main() {
 	case "scorecard":
 		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
 		fs.IntVar(&scorecardDays, "days", 30, "days of predictions to score")
+		_ = fs.Parse(os.Args[2:])
+	case "decisions-status":
+		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
+		fs.BoolVar(&decisionsJSON, "json", false, "print JSON")
 		_ = fs.Parse(os.Args[2:])
 	case "export-options":
 		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
@@ -152,8 +158,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := storage.RunMigrations(cfg.DatabaseURL, ""); err != nil {
-		log.Fatal().Err(err).Msg("database migration failed")
+	// decisions-status only reads: it does not migrate.
+	if subcmd != "decisions-status" {
+		if err := storage.RunMigrations(cfg.DatabaseURL, ""); err != nil {
+			log.Fatal().Err(err).Msg("database migration failed")
+		}
 	}
 
 	store, err := storage.NewPostgresStore(ctx, cfg.DatabaseURL)
@@ -164,6 +173,13 @@ func main() {
 
 	if subcmd == "migrate" {
 		log.Info().Msg("PostgreSQL migrations completed")
+		return
+	}
+	if subcmd == "decisions-status" {
+		// Prints and exits: no server, no agents, no price feed, nothing written.
+		if _, err := decisions.Run(ctx, store, decisions.DefaultApprovalsPath, os.Stdout, decisionsJSON, time.Now()); err != nil {
+			log.Fatal().Err(err).Msg("decisions-status failed")
+		}
 		return
 	}
 	if subcmd == "export-options" {
@@ -324,6 +340,8 @@ func main() {
 			cfg.Risk.MaxRiskPerTrade, cfg.Risk.DailyLossLimit, cfg.MaxConcurrentPositions),
 	}, nil)
 	mgr.SetAgentObserver(monitor.AgentRun)
+	monitor.SetRecorder(store)
+	lvBridge.SetModeObserver(monitor.BridgeMode)
 	mgr.SetConsensus(cfg.ConsensusMode, store)
 	ledger := scorecard.NewLedger(store)
 	mgr.AttachLedger(ledger)
@@ -358,12 +376,16 @@ func main() {
 	selfOpt := learning.NewSelfOptimizer(patternTracker, paramTuner, abTester, tgClient, cfg.TelegramChatID, store, log.Logger)
 	dailyRpt := reports.NewDailyGenerator(store, tgClient, cfg.TelegramChatID, log.Logger)
 	dailyRpt.SetExtraLines(func(c context.Context) []string {
-		lines, err := scorecard.Load(c, store, 30, time.Now())
-		if err != nil {
+		var out []string
+		if lines, err := scorecard.Load(c, store, 30, time.Now()); err != nil {
 			log.Warn().Err(err).Msg("scorecard for the daily message failed")
-			return nil
+		} else {
+			out = scorecard.DailyLines(lines)
 		}
-		return scorecard.DailyLines(lines)
+		dctx, cancel := context.WithTimeout(c, 20*time.Second)
+		defer cancel()
+		rows := decisions.Evaluate(decisions.Gather(dctx, store, decisions.DefaultApprovalsPath, time.Now()), time.Now())
+		return append(out, decisions.DailyLine(rows))
 	})
 	weeklyRpt := reports.NewWeeklyGenerator(store, tgClient, cfg.TelegramChatID, log.Logger)
 
