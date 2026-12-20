@@ -2,8 +2,6 @@
 
 LVHub is the research and signal hub for **LVTrade**. It is a single Go service (`lvhub`) that pulls NSE market data from Angel One, scores news, runs a multi-agent research cycle, sizes every candidate through a release gate, keeps its own paper book, and can pass approved signals to LVTrade's paper shadow book.
 
-The original Python version lives in [`python-legacy/`](python-legacy/). It is kept for reference and still has its tests run in CI, but it is not what runs.
-
 > **Paper only.** Live trading stays locked: `ALLOW_LIVE=false`, and LVTrade receives LVHub signals only in its paper shadow book.
 
 ---
@@ -22,7 +20,6 @@ The original Python version lives in [`python-legacy/`](python-legacy/). It is k
 | `internal/paper/`, `internal/risk/`, `internal/exit/` | Paper trader, risk manager, smart exits |
 | `config.yaml` | Non-secret settings: risk limits, server port, realtime feeds |
 | `.env` | Secrets (gitignored). Start from `.env.example` |
-| `python-legacy/` | Old Python implementation and its tests |
 | `deploy/`, `scripts/` | Server setup, systemd, backups, Windows Task Scheduler setup |
 
 ---
@@ -122,15 +119,7 @@ go vet ./...
 go test ./...
 ```
 
-CI (`.github/workflows/ci.yml`) runs three jobs: `go-test` (vet + tests), `test` (ruff + pytest on `python-legacy/`) and `docker-build` (after both pass). `.github/workflows/security.yml` runs `govulncheck`.
-
-To run the legacy Python checks locally:
-
-```bash
-pip install -r requirements.txt ruff
-ruff check --config "src = ['python-legacy']" python-legacy/src python-legacy/tests
-pytest python-legacy/tests --rootdir python-legacy -o pythonpath=python-legacy -q
-```
+CI (`.github/workflows/ci.yml`) checks `gofmt`, then runs `go vet`, `go build`, `go test` and `staticcheck`, and builds the Docker image after they pass. `.github/workflows/security.yml` runs `govulncheck`.
 
 ---
 

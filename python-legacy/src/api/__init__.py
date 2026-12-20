@@ -1,1 +1,0 @@
-"""FastAPI research insights service."""
