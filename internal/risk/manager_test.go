@@ -18,7 +18,7 @@ func TestKellySizingAndKillSwitchTriggers(t *testing.T) {
 	defer bus.Close()
 	ksCh := bus.Subscribe(eventbus.EventKillSwitch, 4)
 
-	rm := NewManagerV2(nil, bus, config.RiskLimits{MaxCapital: 15000, MaxPerPosition: 6500, DailyLossLimit: 2000}, zerolog.Nop())
+	rm := NewManager(nil, bus, config.RiskLimits{MaxCapital: 15000, MaxPerPosition: 6500, DailyLossLimit: 2000}, zerolog.Nop())
 	rm.SetStrategyEdge("orb", 0.60, 2.0) // kelly = (0.6*3 - 1)/2 = 0.4 -> quarter kelly = 0.1 * 15000 = 1500
 
 	val := rm.KellyPositionValue("orb")
@@ -49,7 +49,7 @@ func TestKellySizingAndKillSwitchTriggers(t *testing.T) {
 
 func TestValidateOrderSafetyThrottleTurnoverPriceAndReplay(t *testing.T) {
 	ctx := context.Background()
-	rm := NewManagerV2(nil, nil, config.RiskLimits{MaxCapital: 15000, MaxPerPosition: 6500, DailyLossLimit: 2000}, zerolog.Nop())
+	rm := NewManager(nil, nil, config.RiskLimits{MaxCapital: 15000, MaxPerPosition: 6500, DailyLossLimit: 2000}, zerolog.Nop())
 
 	// 1. Price sanity check (>2% deviation)
 	err := rm.ValidateOrderSafety(ctx, 1, "NIFTY", 105.0, 100.0, 99.9, 100.1, 1000)
@@ -77,7 +77,7 @@ func TestValidateOrderSafetyThrottleTurnoverPriceAndReplay(t *testing.T) {
 	assert.Contains(t, err.Error(), "per-minute order throttle exceeded")
 
 	// 4. Daily turnover cap (5x capital = 75000) on fresh manager
-	rm2 := NewManagerV2(nil, nil, config.RiskLimits{MaxCapital: 15000}, zerolog.Nop())
+	rm2 := NewManager(nil, nil, config.RiskLimits{MaxCapital: 15000}, zerolog.Nop())
 	require.NoError(t, rm2.ValidateOrderSafety(ctx, 201, "NIFTY", 100.0, 100.0, 99.9, 100.1, 50000))
 	err = rm2.ValidateOrderSafety(ctx, 202, "NIFTY", 100.0, 100.0, 99.9, 100.1, 30000)
 	require.Error(t, err)

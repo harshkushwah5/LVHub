@@ -49,7 +49,7 @@ func TestEvaluatorOperatorsAndLogic(t *testing.T) {
 	state := MarketState{
 		Symbol:    "NIFTY",
 		Timestamp: time.Now().UTC(),
-		Values: map[string]interface{}{
+		Values: map[string]any{
 			"mtf_confluence":       0.75,
 			"mtf_direction":        "bullish",
 			"pcr_oi":               1.15,

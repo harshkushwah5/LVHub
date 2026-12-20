@@ -22,25 +22,25 @@ import (
 
 // ResearchReportRow represents a row in research_reports.
 type ResearchReportRow struct {
-	ID         int64                  `json:"id"`
-	AgentName  string                 `json:"agent_name"`
-	ReportType string                 `json:"report_type"`
-	Symbol     string                 `json:"symbol"`
-	Data       map[string]interface{} `json:"data"`
-	Confidence float64                `json:"confidence"`
-	CreatedAt  time.Time              `json:"created_at"`
+	ID         int64          `json:"id"`
+	AgentName  string         `json:"agent_name"`
+	ReportType string         `json:"report_type"`
+	Symbol     string         `json:"symbol"`
+	Data       map[string]any `json:"data"`
+	Confidence float64        `json:"confidence"`
+	CreatedAt  time.Time      `json:"created_at"`
 }
 
 // AgentSignalRow represents a row in agent_signals.
 type AgentSignalRow struct {
-	ID         int64                  `json:"id"`
-	AgentName  string                 `json:"agent_name"`
-	SignalType string                 `json:"signal_type"`
-	Symbol     string                 `json:"symbol"`
-	Direction  string                 `json:"direction"`
-	Strength   float64                `json:"strength"`
-	Metadata   map[string]interface{} `json:"metadata"`
-	CreatedAt  time.Time              `json:"created_at"`
+	ID         int64          `json:"id"`
+	AgentName  string         `json:"agent_name"`
+	SignalType string         `json:"signal_type"`
+	Symbol     string         `json:"symbol"`
+	Direction  string         `json:"direction"`
+	Strength   float64        `json:"strength"`
+	Metadata   map[string]any `json:"metadata"`
+	CreatedAt  time.Time      `json:"created_at"`
 }
 
 // OptionsSnapshotRow represents a row in options_chain_snapshots.
@@ -65,14 +65,14 @@ type OptionsSnapshotRow struct {
 
 // StrategyResultRow represents a row in strategy_results.
 type StrategyResultRow struct {
-	ID           int64                  `json:"id"`
-	StrategyName string                 `json:"strategy_name"`
-	Symbol       string                 `json:"symbol"`
-	EntryPrice   float64                `json:"entry_price"`
-	ExitPrice    float64                `json:"exit_price"`
-	PnL          float64                `json:"pnl"`
-	Result       map[string]interface{} `json:"result"`
-	TestedAt     time.Time              `json:"tested_at"`
+	ID           int64          `json:"id"`
+	StrategyName string         `json:"strategy_name"`
+	Symbol       string         `json:"symbol"`
+	EntryPrice   float64        `json:"entry_price"`
+	ExitPrice    float64        `json:"exit_price"`
+	PnL          float64        `json:"pnl"`
+	Result       map[string]any `json:"result"`
+	TestedAt     time.Time      `json:"tested_at"`
 }
 
 // Store wraps a pgxpool.Pool for LVHub PostgreSQL persistence.
@@ -160,7 +160,7 @@ func RunMigrations(databaseURL, migrationsDir string) error {
 }
 
 // InsertReport stores an agent research report.
-func (s *Store) InsertReport(ctx context.Context, agentName, reportType, symbol string, data map[string]interface{}, confidence float64) (int64, error) {
+func (s *Store) InsertReport(ctx context.Context, agentName, reportType, symbol string, data map[string]any, confidence float64) (int64, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return 0, err
@@ -234,9 +234,9 @@ func (s *Store) GetReportsByAgent(ctx context.Context, agentName string, limit i
 }
 
 // InsertSignal inserts a generated agent signal.
-func (s *Store) InsertSignal(ctx context.Context, agentName, signalType, symbol, direction string, strength float64, metadata map[string]interface{}) (int64, error) {
+func (s *Store) InsertSignal(ctx context.Context, agentName, signalType, symbol, direction string, strength float64, metadata map[string]any) (int64, error) {
 	if metadata == nil {
-		metadata = map[string]interface{}{}
+		metadata = map[string]any{}
 	}
 	raw, err := json.Marshal(metadata)
 	if err != nil {

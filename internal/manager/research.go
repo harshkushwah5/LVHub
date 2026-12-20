@@ -46,7 +46,7 @@ type ResearchManager struct {
 	telegram             *clients.TelegramClient
 	chatID               string
 	bus                  *eventbus.EventBus
-	riskMgr              *risk.RiskManagerV2
+	riskMgr              *risk.Manager
 	smartEntry           *entry.SmartEntry
 	mtf                  *timeframe.MTFAnalyzer
 	paperTrader          *paper.Trader
@@ -174,8 +174,8 @@ func (m *ResearchManager) SetLVTradeBridgeEnabled(enabled bool) {
 	m.lvTradeBridgeEnabled = enabled
 }
 
-// AttachWeek3 wires EventBus, RiskManagerV2, and SmartEntry into ResearchManager.
-func (m *ResearchManager) AttachWeek3(bus *eventbus.EventBus, rm *risk.RiskManagerV2, se *entry.SmartEntry) {
+// AttachBusRiskAndEntry gives the research manager the event bus, the risk manager and the smart-entry check.
+func (m *ResearchManager) AttachBusRiskAndEntry(bus *eventbus.EventBus, rm *risk.Manager, se *entry.SmartEntry) {
 	m.bus = bus
 	m.riskMgr = rm
 	m.smartEntry = se
@@ -325,7 +325,7 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 	}
 
 	if m.store != nil {
-		_, _ = m.store.InsertReport(ctx, "research_manager", "consensus", "NIFTY", map[string]interface{}{
+		_, _ = m.store.InsertReport(ctx, "research_manager", "consensus", "NIFTY", map[string]any{
 			"consensus_reached": cons.ConsensusReached,
 			"direction":         cons.Direction,
 			"agree_count":       cons.AgreeCount,
@@ -381,7 +381,7 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 							LotSize:    lotSize,
 							StopLoss:   math.Round(premium*(1.0-slPct)*100) / 100,
 							Reason:     "composer:" + fs.Spec.Name,
-							Context:    map[string]interface{}{"strategy_id": fs.StrategyID, "strategy_name": fs.Spec.Name},
+							Context:    map[string]any{"strategy_id": fs.StrategyID, "strategy_name": fs.Spec.Name},
 						}, "composer:"+fs.Spec.Name); err != nil {
 							log.Warn().Err(err).Str("strategy", fs.Spec.Name).Msg("composer paper entry rejected")
 						}
@@ -488,7 +488,7 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 // comes from clients.FallbackLotSize, the one place that knows lot sizes.
 const defaultFallbackPremium = 100.0
 
-// buildOutboundRequest maps an approved gate candidate to the LVTrade full-loop request.
+// buildOutboundRequest maps an approved gate candidate to the request sent to LVTrade.
 // The option type comes from the options signal (CE/PE) when available, else from the consensus direction.
 // Strike/expiry are only attached when they belong to the same option type, so LVTrade never shadows a wrong contract.
 func buildOutboundRequest(c gate.SignalCandidate, consDirection string, sig *storage.OptionsSignal, fbStrike float64, fbExpiry time.Time, paperPositionID int) bridge.OutboundRequest {

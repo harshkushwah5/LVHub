@@ -14,7 +14,7 @@ func TestAuditLogRoundTripAndAppendOnly(t *testing.T) {
 	ctx := context.Background()
 	al := NewLogger(nil, zerolog.Nop())
 
-	al.Record(ctx, "trade_sent", "system", "NIFTY", map[string]interface{}{"signal_id": 42, "direction": "CE"}, "ok")
+	al.Record(ctx, "trade_sent", "system", "NIFTY", map[string]any{"signal_id": 42, "direction": "CE"}, "ok")
 	al.Record(ctx, "auth_failure", "api:10.0.0.1", "/api/reports", nil, "denied")
 
 	entries, err := al.Query(ctx, "trade_sent", time.Now().UTC().Add(-1*time.Hour), 10)

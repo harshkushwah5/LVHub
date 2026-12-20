@@ -36,7 +36,7 @@ func TestPaperPositionsStorage(t *testing.T) {
 		Target:       192,
 		Status:       "open",
 		OpenedAt:     time.Now().UTC(),
-		Metadata:     map[string]interface{}{"confidence": 75},
+		Metadata:     map[string]any{"confidence": 75},
 	}
 	id1, err := store.OpenPaperPosition(ctx, pos1)
 	require.NoError(t, err)

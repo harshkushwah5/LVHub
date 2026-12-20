@@ -19,14 +19,14 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/risk"
 )
 
-func TestWeek3APIEndpointsAndSSE(t *testing.T) {
+func TestRealtimeRiskReportEndpointsAndSSE(t *testing.T) {
 	bus := eventbus.New(zerolog.Nop())
 	defer bus.Close()
-	rm := risk.NewManagerV2(nil, bus, config.RiskLimits{}, zerolog.Nop())
+	rm := risk.NewManager(nil, bus, config.RiskLimits{}, zerolog.Nop())
 	vix := correlation.NewVIXAnalyzer(bus)
 
 	h := NewHandlers(nil)
-	h.AttachWeek3(bus, rm, vix)
+	h.AttachBusRiskAndVIX(bus, rm, vix)
 	h.remoteIP = loopbackCaller // the admin routes below are called from this machine
 	app := NewServer(nil, h)
 

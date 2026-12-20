@@ -74,9 +74,9 @@ func TestScoreConsensusRule(t *testing.T) {
 
 func TestCycleDirectionsAndShadowRow(t *testing.T) {
 	cycle := time.Date(2026, 12, 21, 4, 30, 0, 0, time.UTC)
-	mt := &agents.AgentReport{Agent: "market_trend", Data: map[string]interface{}{"nifty_ltp": 24000.0}, Signals: []agents.Signal{{Direction: "bullish"}}}
+	mt := &agents.AgentReport{Agent: "market_trend", Data: map[string]any{"nifty_ltp": 24000.0}, Signals: []agents.Signal{{Direction: "bullish"}}}
 	news := &agents.AgentReport{Agent: "news_sentiment", Reused: true, Signals: []agents.Signal{{Direction: "bullish"}}}
-	oc := &agents.AgentReport{Agent: "options_chain", Signals: []agents.Signal{{Direction: "bearish"}}, Data: map[string]interface{}{
+	oc := &agents.AgentReport{Agent: "options_chain", Signals: []agents.Signal{{Direction: "bearish"}}, Data: map[string]any{
 		"analyses": map[string]agents.OptionsAnalysis{"NIFTY": {Direction: "neutral"}, "BANKNIFTY": {Direction: "bearish"}}}}
 	tester := &agents.AgentReport{Agent: "strategy_tester", Signals: []agents.Signal{{Direction: "bullish"}}}
 	dirs := cycleDirections([]*agents.AgentReport{mt, news, oc, tester}, &timeframe.MTFResult{Direction: "bullish"})

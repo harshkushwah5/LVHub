@@ -158,7 +158,7 @@ func (a *MarketTrendAgent) Run(ctx context.Context) (*AgentReport, error) {
 		bankLTP = bankQ.LTP
 	}
 
-	data := map[string]interface{}{
+	data := map[string]any{
 		"nifty_ltp":     niftyQ.LTP,
 		"banknifty_ltp": bankLTP,
 		"india_vix":     vixVal,

@@ -26,7 +26,7 @@ type CallbackStore interface {
 	GetOutboundByLVHubID(ctx context.Context, lvhubSignalID int) (*storage.LVTradeOutbound, error)
 	UpdateOutboundStatus(ctx context.Context, lvhubSignalID int, status, orderID, errMsg string) error
 	ClosePaperPositionWithReality(ctx context.Context, positionID int, exitPremium, realizedPnL float64, reason string, closedAt time.Time) error
-	InsertPatternObservation(ctx context.Context, patternType string, conditions map[string]interface{}, outcome string, pnl float64) error
+	InsertPatternObservation(ctx context.Context, patternType string, conditions map[string]any, outcome string, pnl float64) error
 	UpdateRiskStateWithTrade(ctx context.Context, tradeTime time.Time, pnl float64) error
 }
 
@@ -109,7 +109,7 @@ func (h *LVTradeCallbackHandler) applyCallback(ctx context.Context, req LVTradeC
 				req.ExitPrice, req.PnL, "lvtrade_closed:"+req.ExitReason, req.Timestamp)
 		}
 
-		conditions := map[string]interface{}{
+		conditions := map[string]any{
 			"symbol":    outbound.Symbol,
 			"direction": outbound.Direction,
 			"strategy":  outbound.Strategy,
@@ -211,7 +211,7 @@ func (h *Handlers) PostBridgeEnable(c *fiber.Ctx) error {
 	}
 	email, _ := c.Locals("user_email").(string)
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "bridge_enable", "api:"+email, "lvtrade_bridge", map[string]interface{}{"dry_run": true}, "ok")
+		h.audit.Record(c.Context(), "bridge_enable", "api:"+email, "lvtrade_bridge", map[string]any{"dry_run": true}, "ok")
 	}
 	return c.JSON(fiber.Map{"enabled": true, "dry_run": true})
 }
@@ -246,7 +246,7 @@ func (h *Handlers) PostBridgeLive(c *fiber.Ctx) error {
 	}
 	email, _ := c.Locals("user_email").(string)
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "bridge_live", "api:"+email, "lvtrade_bridge", map[string]interface{}{"dry_run": false}, "ok")
+		h.audit.Record(c.Context(), "bridge_live", "api:"+email, "lvtrade_bridge", map[string]any{"dry_run": false}, "ok")
 	}
 	return c.JSON(fiber.Map{"dry_run": false})
 }
@@ -258,7 +258,7 @@ func (h *Handlers) PostBridgeDryRun(c *fiber.Ctx) error {
 	}
 	email, _ := c.Locals("user_email").(string)
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "bridge_dryrun", "api:"+email, "lvtrade_bridge", map[string]interface{}{"dry_run": true}, "ok")
+		h.audit.Record(c.Context(), "bridge_dryrun", "api:"+email, "lvtrade_bridge", map[string]any{"dry_run": true}, "ok")
 	}
 	return c.JSON(fiber.Map{"dry_run": true})
 }

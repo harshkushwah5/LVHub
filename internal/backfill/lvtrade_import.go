@@ -269,7 +269,7 @@ func (i *LVTradeImporter) importShadowLearningCandles(ctx context.Context) Impor
 
 	for rows.Next() {
 		stats.RowsRead++
-		var ts interface{}
+		var ts any
 		var o, h, l, c, v float64
 		var sym string
 		if err := rows.Scan(&ts, &o, &h, &l, &c, &v, &sym); err != nil {
@@ -428,7 +428,7 @@ func (i *LVTradeImporter) importOptionObservations(ctx context.Context) ImportSt
 	var batch []storage.HistoricalOptionEOD
 	for rows.Next() {
 		stats.RowsRead++
-		var tsRaw, expRaw interface{}
+		var tsRaw, expRaw any
 		var strike, price float64
 		var optType string
 		var oi int64
@@ -478,7 +478,7 @@ func discoverColumns(db *sql.DB, table string) ([]string, error) {
 		var cid int
 		var name, ctype string
 		var notnull, pk int
-		var dflt interface{}
+		var dflt any
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
 			continue
 		}
@@ -507,7 +507,7 @@ func nvl(s, def string) string {
 	return s
 }
 
-func parseFlexibleTime(v interface{}) time.Time {
+func parseFlexibleTime(v any) time.Time {
 	switch x := v.(type) {
 	case time.Time:
 		return x

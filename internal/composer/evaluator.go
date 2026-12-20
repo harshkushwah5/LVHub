@@ -32,9 +32,9 @@ type ConditionGroup struct {
 
 // Rule compares a Primitive indicator against a target Value using Operator.
 type Rule struct {
-	Indicator string      `json:"indicator"`
-	Operator  string      `json:"operator"`
-	Value     interface{} `json:"value"`
+	Indicator string `json:"indicator"`
+	Operator  string `json:"operator"`
+	Value     any    `json:"value"`
 }
 
 // Action defines the signal emitted when conditions match.
@@ -108,7 +108,7 @@ func validateRule(r Rule, prim *Primitive) error {
 		return fmt.Errorf("operator %s not allowed", r.Operator)
 	}
 	if r.Operator == "between" {
-		arr, ok := r.Value.([]interface{})
+		arr, ok := r.Value.([]any)
 		if !ok || len(arr) != 2 {
 			return fmt.Errorf("between operator requires [min, max] array for %s", prim.Name)
 		}
@@ -119,7 +119,7 @@ func validateRule(r Rule, prim *Primitive) error {
 		}
 	}
 	if r.Operator == "in" || r.Operator == "not_in" {
-		if _, ok := r.Value.([]interface{}); !ok {
+		if _, ok := r.Value.([]any); !ok {
 			return fmt.Errorf("%s operator requires array value for %s", r.Operator, prim.Name)
 		}
 	}
@@ -221,14 +221,14 @@ func evalRule(r Rule, state MarketState) bool {
 	case "lte":
 		return toFloat(val) <= toFloat(r.Value)
 	case "between":
-		arr, ok := r.Value.([]interface{})
+		arr, ok := r.Value.([]any)
 		if !ok || len(arr) != 2 {
 			return false
 		}
 		v := toFloat(val)
 		return v >= toFloat(arr[0]) && v <= toFloat(arr[1])
 	case "in":
-		arr, ok := r.Value.([]interface{})
+		arr, ok := r.Value.([]any)
 		if !ok {
 			return false
 		}
@@ -239,7 +239,7 @@ func evalRule(r Rule, state MarketState) bool {
 		}
 		return false
 	case "not_in":
-		arr, ok := r.Value.([]interface{})
+		arr, ok := r.Value.([]any)
 		if !ok {
 			return false
 		}
@@ -253,7 +253,7 @@ func evalRule(r Rule, state MarketState) bool {
 	return false
 }
 
-func valuesEqual(a, b interface{}) bool {
+func valuesEqual(a, b any) bool {
 	fa, okA := toFloatOK(a)
 	fb, okB := toFloatOK(b)
 	if okA && okB {
@@ -262,7 +262,7 @@ func valuesEqual(a, b interface{}) bool {
 	return a == b
 }
 
-func toFloat(v interface{}) float64 {
+func toFloat(v any) float64 {
 	f, _ := toFloatOK(v)
 	return f
 }

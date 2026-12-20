@@ -15,13 +15,13 @@ type Signal struct {
 
 // AgentReport is the standard output returned by every LVHub agent.
 type AgentReport struct {
-	Agent      string                 `json:"agent"`
-	ReportType string                 `json:"report_type"`
-	Symbol     string                 `json:"symbol"`
-	Data       map[string]interface{} `json:"data"`
-	Signals    []Signal               `json:"signals"`
-	Confidence float64                `json:"confidence"`
-	Timestamp  time.Time              `json:"timestamp"`
+	Agent      string         `json:"agent"`
+	ReportType string         `json:"report_type"`
+	Symbol     string         `json:"symbol"`
+	Data       map[string]any `json:"data"`
+	Signals    []Signal       `json:"signals"`
+	Confidence float64        `json:"confidence"`
+	Timestamp  time.Time      `json:"timestamp"`
 	// Reused is set when the manager reused this agent's last fresh report for consensus instead
 	// of running it again (agent cadence); AgeSeconds is that report's age.
 	Reused     bool    `json:"reused,omitempty"`

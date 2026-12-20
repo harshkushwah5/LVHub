@@ -69,7 +69,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/options/:symbol", h.GetOptionsBySymbol)
 	api.Get("/pnl/daily", h.GetDailyPnL)
 
-	// Week 2 Endpoints
+	// Learning, analytics, backtest summaries and the watchlist
 	api.Get("/learning/patterns", h.GetLearningPatterns)
 	api.Get("/learning/configs/:strategy", h.GetLearningConfigs)
 	api.Get("/learning/ab-tests", h.GetLearningABTests)
@@ -81,7 +81,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Post("/watchlist", adminMW, h.PostWatchlist)
 	api.Delete("/watchlist/:symbol", adminMW, h.DeleteWatchlist)
 
-	// Week 3 Endpoints
+	// Realtime data, risk state, audit and the paper book
 	api.Get("/realtime/quotes", h.GetRealtimeQuotes)
 	api.Get("/realtime/ticks/:symbol", h.GetRealtimeTicks)
 	api.Get("/realtime/oi-changes/:symbol", h.GetRealtimeOIChanges)
@@ -99,7 +99,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Post("/paper/positions/:id/close", adminMW, h.PostPaperPositionClose)
 	app.Get("/paper", h.GetPaperDashboard)
 
-	// Week 4 Day 4: Strategy Composer
+	// Strategy composer
 	api.Get("/composer/strategies", h.GetComposerStrategies)
 	api.Get("/composer/strategies/:id", h.GetComposerStrategyByID)
 	api.Post("/composer/strategies", adminMW, h.PostComposerStrategy)
@@ -110,7 +110,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/composer/evaluations/:strategy_id", h.GetComposerEvaluations)
 	api.Get("/composer/primitives", h.GetComposerPrimitives)
 
-	// Week 4 Day 5: Auto-Composer Controls, Lineage, Attribution, Health
+	// Composer automation controls, lineage, attribution and health
 	api.Get("/composer/controls", h.GetComposerControls)
 	api.Post("/composer/controls/pause", adminMW, h.PostComposerPause)
 	api.Post("/composer/controls/resume", adminMW, h.PostComposerResume)
@@ -124,7 +124,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/composer/health", h.GetComposerHealth)
 	app.Get("/composer", h.GetComposerDashboard)
 
-	// Week 4 Day 6: Historical Backfill & Query APIs
+	// Historical backfill and history queries
 	api.Get("/backfill/jobs", h.GetBackfillJobs)
 	api.Get("/backfill/jobs/:id", h.GetBackfillJobByID)
 	api.Post("/backfill/jobs", adminMW, h.PostBackfillJob)
@@ -135,7 +135,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Post("/backfill/lvtrade-import", adminMW, h.PostLVTradeImport)
 	api.Get("/backfill/lvtrade-imports", h.GetLVTradeImports)
 
-	// Week 4 Day 8: LVTrade Bridge Control & Audit
+	// LVTrade bridge control, reports and exports
 	api.Get("/bridge/status", h.GetBridgeStatus)
 	api.Post("/bridge/enable", adminMW, h.PostBridgeEnable)
 	api.Post("/bridge/disable", adminMW, h.PostBridgeDisable)
@@ -159,7 +159,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 		return h.SSEHandler(c)
 	})
 
-	// Week 4 Day 7: Static Dashboard UI
+	// Static dashboard
 	if h.cfAccess != nil {
 		app.Use("/ui", h.cfAccess.Middleware())
 	}

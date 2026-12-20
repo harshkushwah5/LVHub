@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWeek2APIEndpointsAndMetrics(t *testing.T) {
+func TestLearningAnalyticsWatchlistEndpointsAndMetrics(t *testing.T) {
 	h := NewHandlers(nil)
 	h.remoteIP = loopbackCaller // the admin routes below are called from this machine
 	app := NewServer(nil, h)

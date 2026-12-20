@@ -13,9 +13,9 @@ import (
 
 func TestBuildCycleRowsFreshOnlyWithSpots(t *testing.T) {
 	cycle := time.Date(2026, 12, 21, 4, 30, 0, 0, time.UTC) // 10:00 IST
-	mt := &agents.AgentReport{Agent: "market_trend", Data: map[string]interface{}{"nifty_ltp": 24000.0, "banknifty_ltp": 52000.0},
+	mt := &agents.AgentReport{Agent: "market_trend", Data: map[string]any{"nifty_ltp": 24000.0, "banknifty_ltp": 52000.0},
 		Signals: []agents.Signal{{Direction: "bullish"}}, Confidence: 0.6}
-	oc := &agents.AgentReport{Agent: "options_chain", Data: map[string]interface{}{"analyses": map[string]agents.OptionsAnalysis{
+	oc := &agents.AgentReport{Agent: "options_chain", Data: map[string]any{"analyses": map[string]agents.OptionsAnalysis{
 		"NIFTY":     {Spot: 24005, Direction: "bearish", Confidence: 0.4},
 		"BANKNIFTY": {Spot: 52010, Direction: "neutral", Confidence: 0.1},
 	}}}

@@ -29,10 +29,10 @@ type PaperStore interface {
 	UpdatePaperPositionSL(ctx context.Context, id int, newSL float64) error
 	ClosePaperPosition(ctx context.Context, id int, exitPremium, realizedPnL float64, status, reason string, closedAt time.Time) error
 	RecordPaperTick(ctx context.Context, tick storage.PaperPositionTick) error
-	InsertPatternObservation(ctx context.Context, patternType string, conditions map[string]interface{}, outcome string, pnl float64) error
+	InsertPatternObservation(ctx context.Context, patternType string, conditions map[string]any, outcome string, pnl float64) error
 }
 
-// KillSwitchChecker is the part of risk.RiskManagerV2 a paper entry consults.
+// KillSwitchChecker is the part of risk.Manager a paper entry consults.
 type KillSwitchChecker interface {
 	CheckKillSwitch(ctx context.Context) (bool, string, error)
 }
@@ -57,7 +57,7 @@ type Trader struct {
 	store     PaperStore
 	bus       *eventbus.EventBus
 	smartExit ExitEvaluator
-	riskMgr   *risk.RiskManagerV2
+	riskMgr   *risk.Manager
 	log       zerolog.Logger
 
 	targetRiskMultiple     float64
@@ -70,7 +70,7 @@ type Trader struct {
 }
 
 // New constructs a paper Trader.
-func New(store PaperStore, bus *eventbus.EventBus, smartExit ExitEvaluator, riskMgr *risk.RiskManagerV2, log zerolog.Logger) *Trader {
+func New(store PaperStore, bus *eventbus.EventBus, smartExit ExitEvaluator, riskMgr *risk.Manager, log zerolog.Logger) *Trader {
 	t := &Trader{
 		store:                  store,
 		bus:                    bus,
@@ -231,7 +231,7 @@ func (t *Trader) Open(ctx context.Context, sig storage.OptionsSignal, source str
 	const qty = 1 // lots
 	target := sig.Premium + riskMult*(sig.Premium-sig.StopLoss)
 
-	meta := map[string]interface{}{
+	meta := map[string]any{
 		"confidence": sig.Confidence,
 		"reason":     sig.Reason,
 	}
@@ -460,7 +460,7 @@ func (t *Trader) recordPatternOutcome(ctx context.Context, pos *storage.PaperPos
 	if t.store == nil {
 		return
 	}
-	conditions := map[string]interface{}{
+	conditions := map[string]any{
 		"symbol":      pos.Symbol,
 		"option_type": pos.OptionType,
 		"lots":        pos.Lots,

@@ -27,14 +27,14 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/watchlist"
 )
 
-// Handlers implements the Fiber REST API endpoints (Week 1 + Week 2 + Week 3).
+// Handlers implements the HTTP API endpoints.
 type Handlers struct {
 	store         *storage.Store
 	startedAt     time.Time
 	tracker       *learning.PatternTracker
 	wl            *watchlist.WatchlistManager
 	bus           *eventbus.EventBus
-	riskMgr       *risk.RiskManagerV2
+	riskMgr       *risk.Manager
 	vix           *correlation.VIXAnalyzer
 	audit         *audit.Logger
 	serviceAPIKey string
@@ -143,8 +143,8 @@ func (h *Handlers) AttachBridge(b *bridge.LVTradeBridge, bus *eventbus.EventBus)
 	}
 }
 
-// AttachWeek3 wires EventBus, RiskManagerV2, and VIXAnalyzer into Handlers.
-func (h *Handlers) AttachWeek3(bus *eventbus.EventBus, rm *risk.RiskManagerV2, vix *correlation.VIXAnalyzer) {
+// AttachBusRiskAndVIX gives the handlers the event bus, the risk manager and the VIX analyzer.
+func (h *Handlers) AttachBusRiskAndVIX(bus *eventbus.EventBus, rm *risk.Manager, vix *correlation.VIXAnalyzer) {
 	if bus != nil {
 		h.bus = bus
 	}
@@ -431,7 +431,7 @@ func (h *Handlers) DeleteWatchlist(c *fiber.Ctx) error {
 	if h.wl != nil {
 		if err := h.wl.Remove(c.Context(), sym); err != nil {
 			if h.audit != nil {
-				h.audit.Record(c.Context(), "watchlist_delete", "api:"+email, sym, map[string]interface{}{"error": err.Error()}, "error")
+				h.audit.Record(c.Context(), "watchlist_delete", "api:"+email, sym, map[string]any{"error": err.Error()}, "error")
 			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -563,13 +563,13 @@ func (h *Handlers) PostRiskKillSwitchReset(c *fiber.Ctx) error {
 	if h.riskMgr != nil {
 		if err := h.riskMgr.ResetKillSwitch(c.Context(), body.Reason); err != nil {
 			if h.audit != nil {
-				h.audit.Record(c.Context(), "killswitch_reset", "api:"+email, "kill_switch", map[string]interface{}{"reason": body.Reason, "error": err.Error()}, "error")
+				h.audit.Record(c.Context(), "killswitch_reset", "api:"+email, "kill_switch", map[string]any{"reason": body.Reason, "error": err.Error()}, "error")
 			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
 	}
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "killswitch_reset", "api:"+email, "kill_switch", map[string]interface{}{"reason": body.Reason}, "ok")
+		h.audit.Record(c.Context(), "killswitch_reset", "api:"+email, "kill_switch", map[string]any{"reason": body.Reason}, "ok")
 	}
 	return c.JSON(fiber.Map{"status": "reset", "reason": body.Reason})
 }
@@ -586,7 +586,7 @@ func (h *Handlers) PostIncomingSignal(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
 	}
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "incoming_signal", "service:lvtrade", body.Symbol, map[string]interface{}{
+		h.audit.Record(c.Context(), "incoming_signal", "service:lvtrade", body.Symbol, map[string]any{
 			"direction":  body.Direction,
 			"strategy":   body.Strategy,
 			"confidence": body.Confidence,
@@ -807,7 +807,7 @@ func (h *Handlers) PostPaperPositionClose(c *fiber.Ctx) error {
 	}
 	email, _ := c.Locals("user_email").(string)
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "paper_position_close", "api:"+email, strconv.Itoa(id), map[string]interface{}{"exit_premium": body.ExitPremium}, "ok")
+		h.audit.Record(c.Context(), "paper_position_close", "api:"+email, strconv.Itoa(id), map[string]any{"exit_premium": body.ExitPremium}, "ok")
 	}
 	return c.JSON(fiber.Map{"status": "closed", "position_id": id})
 }
@@ -924,7 +924,7 @@ func (h *Handlers) PostComposerStrategy(c *fiber.Ctx) error {
 	}
 	email, _ := c.Locals("user_email").(string)
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "composer_register", "api:"+email, spec.Name, map[string]interface{}{"strategy_id": id}, "ok")
+		h.audit.Record(c.Context(), "composer_register", "api:"+email, spec.Name, map[string]any{"strategy_id": id}, "ok")
 	}
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": id, "name": spec.Name, "status": "paper"})
 }
@@ -944,7 +944,7 @@ func (h *Handlers) PostComposerMutate(c *fiber.Ctx) error {
 	}
 	email, _ := c.Locals("user_email").(string)
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "composer_mutate", "api:"+email, strconv.Itoa(newID), map[string]interface{}{"parent_id": id}, "ok")
+		h.audit.Record(c.Context(), "composer_mutate", "api:"+email, strconv.Itoa(newID), map[string]any{"parent_id": id}, "ok")
 	}
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": newID, "parent_id": id, "status": "paper"})
 }
@@ -989,7 +989,7 @@ func (h *Handlers) PostComposerRetire(c *fiber.Ctx) error {
 	}
 	email, _ := c.Locals("user_email").(string)
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "composer_retire", "api:"+email, strconv.Itoa(id), map[string]interface{}{"reason": body.Reason}, "ok")
+		h.audit.Record(c.Context(), "composer_retire", "api:"+email, strconv.Itoa(id), map[string]any{"reason": body.Reason}, "ok")
 	}
 	return c.JSON(fiber.Map{"id": id, "status": "retired", "reason": body.Reason})
 }
@@ -1067,7 +1067,7 @@ func (h *Handlers) PostComposerPause(c *fiber.Ctx) error {
 		}
 	}
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "composer_pause", "api:"+email, "composer_controls", map[string]interface{}{"reason": body.Reason}, "ok")
+		h.audit.Record(c.Context(), "composer_pause", "api:"+email, "composer_controls", map[string]any{"reason": body.Reason}, "ok")
 	}
 	return c.JSON(fiber.Map{"auto_generation_enabled": false, "reason": body.Reason})
 }
@@ -1481,7 +1481,7 @@ func (h *Handlers) PostLVTradeImport(c *fiber.Ctx) error {
 	}
 	email, _ := c.Locals("user_email").(string)
 	if h.audit != nil {
-		h.audit.Record(c.Context(), "lvtrade_import", "api:"+email, body.LVTradePath, map[string]interface{}{
+		h.audit.Record(c.Context(), "lvtrade_import", "api:"+email, body.LVTradePath, map[string]any{
 			"history_inserted": res.HistoryCandles.RowsInserted,
 			"shadow_inserted":  res.ShadowCandles.RowsInserted,
 		}, "ok")

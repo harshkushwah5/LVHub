@@ -175,7 +175,7 @@ func TestComposerRegisterMutateEvaluateAndPromote(t *testing.T) {
 	state := MarketState{
 		Symbol:    "NIFTY",
 		Timestamp: time.Now().UTC(),
-		Values: map[string]interface{}{
+		Values: map[string]any{
 			"mtf_confluence": 0.70,
 			"mtf_direction":  "bullish",
 		},

@@ -7,14 +7,14 @@ import (
 
 // ComposerGeneration records a genetic algorithm generation run.
 type ComposerGeneration struct {
-	ID                      int                    `json:"id"`
-	RunAt                   time.Time              `json:"run_at"`
-	Trigger                 string                 `json:"trigger"`
-	ParentsConsidered       int                    `json:"parents_considered"`
-	ChildrenCreated         int                    `json:"children_created"`
-	ChildrenRejectedDup     int                    `json:"children_rejected_dup"`
-	ChildrenRejectedInvalid int                    `json:"children_rejected_invalid"`
-	Summary                 map[string]interface{} `json:"summary"`
+	ID                      int            `json:"id"`
+	RunAt                   time.Time      `json:"run_at"`
+	Trigger                 string         `json:"trigger"`
+	ParentsConsidered       int            `json:"parents_considered"`
+	ChildrenCreated         int            `json:"children_created"`
+	ChildrenRejectedDup     int            `json:"children_rejected_dup"`
+	ChildrenRejectedInvalid int            `json:"children_rejected_invalid"`
+	Summary                 map[string]any `json:"summary"`
 }
 
 // StrategyAttribution records daily per-strategy P&L and trade attribution.

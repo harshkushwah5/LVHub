@@ -313,7 +313,7 @@ func swapOperator(spec StrategySpec, _ *rand.Rand) StrategySpec {
 			break
 		}
 		if r.Operator == "between" {
-			if arr, ok := r.Value.([]interface{}); ok && len(arr) == 2 {
+			if arr, ok := r.Value.([]any); ok && len(arr) == 2 {
 				lo, _ := toFloatOK(arr[0])
 				hi, _ := toFloatOK(arr[1])
 				r.Operator = "gte"

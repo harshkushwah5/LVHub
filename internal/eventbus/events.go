@@ -17,9 +17,9 @@ const (
 
 // Event is the standard envelope published on EventBus.
 type Event struct {
-	Type      EventType              `json:"type"`
-	Payload   map[string]interface{} `json:"payload"`
-	Timestamp time.Time              `json:"timestamp"`
+	Type      EventType      `json:"type"`
+	Payload   map[string]any `json:"payload"`
+	Timestamp time.Time      `json:"timestamp"`
 }
 
 // NewPriceTickEvent builds a price_tick event.
@@ -27,7 +27,7 @@ func NewPriceTickEvent(symbol string, ltp float64, volume int64) Event {
 	return Event{
 		Type:      EventPriceTick,
 		Timestamp: time.Now().UTC(),
-		Payload:   map[string]interface{}{"symbol": symbol, "ltp": ltp, "volume": volume},
+		Payload:   map[string]any{"symbol": symbol, "ltp": ltp, "volume": volume},
 	}
 }
 
@@ -36,7 +36,7 @@ func NewOIChangeEvent(symbol string, strike float64, optType string, changePct f
 	return Event{
 		Type:      EventOIChange,
 		Timestamp: time.Now().UTC(),
-		Payload:   map[string]interface{}{"symbol": symbol, "strike": strike, "option_type": optType, "change_pct": changePct},
+		Payload:   map[string]any{"symbol": symbol, "strike": strike, "option_type": optType, "change_pct": changePct},
 	}
 }
 
@@ -45,7 +45,7 @@ func NewSignalFiredEvent(symbol, direction string, strength float64) Event {
 	return Event{
 		Type:      EventSignalFired,
 		Timestamp: time.Now().UTC(),
-		Payload:   map[string]interface{}{"symbol": symbol, "direction": direction, "strength": strength},
+		Payload:   map[string]any{"symbol": symbol, "direction": direction, "strength": strength},
 	}
 }
 
@@ -54,7 +54,7 @@ func NewTradeOpenedEvent(symbol, side string, qty int, price float64) Event {
 	return Event{
 		Type:      EventTradeOpened,
 		Timestamp: time.Now().UTC(),
-		Payload:   map[string]interface{}{"symbol": symbol, "side": side, "qty": qty, "price": price},
+		Payload:   map[string]any{"symbol": symbol, "side": side, "qty": qty, "price": price},
 	}
 }
 
@@ -63,7 +63,7 @@ func NewTradeClosedEvent(symbol string, pnl float64) Event {
 	return Event{
 		Type:      EventTradeClosed,
 		Timestamp: time.Now().UTC(),
-		Payload:   map[string]interface{}{"symbol": symbol, "pnl": pnl},
+		Payload:   map[string]any{"symbol": symbol, "pnl": pnl},
 	}
 }
 
@@ -72,7 +72,7 @@ func NewRiskAlertEvent(alert, severity string) Event {
 	return Event{
 		Type:      EventRiskAlert,
 		Timestamp: time.Now().UTC(),
-		Payload:   map[string]interface{}{"alert": alert, "severity": severity},
+		Payload:   map[string]any{"alert": alert, "severity": severity},
 	}
 }
 
@@ -81,6 +81,6 @@ func NewKillSwitchEvent(reason string) Event {
 	return Event{
 		Type:      EventKillSwitch,
 		Timestamp: time.Now().UTC(),
-		Payload:   map[string]interface{}{"reason": reason},
+		Payload:   map[string]any{"reason": reason},
 	}
 }

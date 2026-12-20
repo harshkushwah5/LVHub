@@ -22,7 +22,7 @@ type OutboundStore interface {
 	UpdateOutboundStatus(ctx context.Context, lvhubSignalID int, status, orderID, errMsg string) error
 }
 
-// OutboundSignal is the Day 8 full-loop payload sent to LVTrade /api/shadow-signal.
+// OutboundSignal is the payload sent to LVTrade's /api/shadow-signal; LVTrade answers it through the callback URL.
 type OutboundSignal struct {
 	LVHubSignalID  int     `json:"lvhub_signal_id"`
 	CallbackURL    string  `json:"callback_url"`
@@ -148,7 +148,7 @@ type OutboundRequest struct {
 	Confidence            float64
 }
 
-// SendCandidate is the full-loop send: it records the outbound row, then POSTs a payload that carries
+// SendCandidate records the outbound row, then POSTs a payload that carries
 // lvhub_signal_id, callback_url, idempotency_key and the current dry_run flag. Returns (0, nil) when disabled.
 func (b *LVTradeBridge) SendCandidate(ctx context.Context, req OutboundRequest) (int, error) {
 	b.mu.Lock()

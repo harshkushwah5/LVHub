@@ -40,7 +40,7 @@ func (m *mockOutboundStore) UpdateOutboundStatus(_ context.Context, lvhubSignalI
 	return nil
 }
 
-func (m *mockOutboundStore) InsertReport(_ context.Context, _, _, _ string, _ map[string]interface{}, _ float64) (int64, error) {
+func (m *mockOutboundStore) InsertReport(_ context.Context, _, _, _ string, _ map[string]any, _ float64) (int64, error) {
 	return 1, nil
 }
 
@@ -117,7 +117,7 @@ func TestLVTradeBridgeSendCandidateModesAndOutboundPersistence(t *testing.T) {
 	assert.Equal(t, "timeout", st.statuses[id3])
 }
 
-func TestLVTradeBridgeSendCandidateCarriesFullLoopFields(t *testing.T) {
+func TestLVTradeBridgeSendCandidateCarriesCallbackFields(t *testing.T) {
 	var got OutboundSignal
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&got)

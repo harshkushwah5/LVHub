@@ -92,7 +92,7 @@ func (m *mockCallbackStore) ClosePaperPositionWithReality(_ context.Context, pos
 	return nil
 }
 
-func (m *mockCallbackStore) InsertPatternObservation(_ context.Context, _ string, _ map[string]interface{}, _ string, _ float64) error {
+func (m *mockCallbackStore) InsertPatternObservation(_ context.Context, _ string, _ map[string]any, _ string, _ float64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.observations++

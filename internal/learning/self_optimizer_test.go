@@ -59,8 +59,8 @@ func TestDailyCycleProposesAndAppliesNothing(t *testing.T) {
 	ctx := context.Background()
 	ls := &memLearningStore{
 		closed: []storage.PaperPosition{
-			{ID: 1, Symbol: "NIFTY", RealizedPnL: 300, Status: "closed_target", Metadata: map[string]interface{}{"source": "consensus"}},
-			{ID: 2, Symbol: "NIFTY", RealizedPnL: -150, Status: "closed_sl", Metadata: map[string]interface{}{"source": "composer:7"}},
+			{ID: 1, Symbol: "NIFTY", RealizedPnL: 300, Status: "closed_target", Metadata: map[string]any{"source": "consensus"}},
+			{ID: 2, Symbol: "NIFTY", RealizedPnL: -150, Status: "closed_sl", Metadata: map[string]any{"source": "composer:7"}},
 		},
 		tests: []storage.ABTest{{ID: 9, TestName: "orb-period"}},
 	}
@@ -101,7 +101,7 @@ func TestDailyCycleProposesAndAppliesNothing(t *testing.T) {
 }
 
 func TestPositionStrategy(t *testing.T) {
-	assert.Equal(t, "composer:7", positionStrategy(storage.PaperPosition{Metadata: map[string]interface{}{"source": "composer:7"}}))
-	assert.Equal(t, "orb", positionStrategy(storage.PaperPosition{Metadata: map[string]interface{}{"strategy": "orb", "source": "consensus"}}))
+	assert.Equal(t, "composer:7", positionStrategy(storage.PaperPosition{Metadata: map[string]any{"source": "composer:7"}}))
+	assert.Equal(t, "orb", positionStrategy(storage.PaperPosition{Metadata: map[string]any{"strategy": "orb", "source": "consensus"}}))
 	assert.Equal(t, "consensus", positionStrategy(storage.PaperPosition{}))
 }

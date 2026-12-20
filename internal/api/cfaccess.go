@@ -47,7 +47,7 @@ func (c *CFAccess) Middleware() fiber.Handler {
 		tokenStr := fc.Get("Cf-Access-Jwt-Assertion")
 		if tokenStr == "" {
 			if c.audit != nil {
-				c.audit.Record(fc.Context(), "auth_failure", "api:"+ClientIP(fc), fc.Path(), map[string]interface{}{"reason": "missing_cf_access_token"}, "denied")
+				c.audit.Record(fc.Context(), "auth_failure", "api:"+ClientIP(fc), fc.Path(), map[string]any{"reason": "missing_cf_access_token"}, "denied")
 			}
 			return fc.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "missing Cloudflare Access token"})
 		}
@@ -55,7 +55,7 @@ func (c *CFAccess) Middleware() fiber.Handler {
 		token, err := jwt.Parse(tokenStr, c.jwks.Keyfunc)
 		if err != nil || !token.Valid {
 			if c.audit != nil {
-				c.audit.Record(fc.Context(), "auth_failure", "api:"+ClientIP(fc), fc.Path(), map[string]interface{}{"reason": "invalid_cf_access_token"}, "denied")
+				c.audit.Record(fc.Context(), "auth_failure", "api:"+ClientIP(fc), fc.Path(), map[string]any{"reason": "invalid_cf_access_token"}, "denied")
 			}
 			return fc.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid Cloudflare Access token"})
 		}
@@ -67,7 +67,7 @@ func (c *CFAccess) Middleware() fiber.Handler {
 
 		if !audienceMatches(claims["aud"], c.audience) {
 			if c.audit != nil {
-				c.audit.Record(fc.Context(), "auth_failure", "api:"+ClientIP(fc), fc.Path(), map[string]interface{}{"reason": "audience_mismatch"}, "denied")
+				c.audit.Record(fc.Context(), "auth_failure", "api:"+ClientIP(fc), fc.Path(), map[string]any{"reason": "audience_mismatch"}, "denied")
 			}
 			return fc.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "audience mismatch"})
 		}
@@ -86,7 +86,7 @@ func audienceMatches(audClaim any, expected string) bool {
 	switch v := audClaim.(type) {
 	case string:
 		return strings.Contains(v, expected)
-	case []interface{}:
+	case []any:
 		for _, item := range v {
 			if s, ok := item.(string); ok && strings.Contains(s, expected) {
 				return true
@@ -112,7 +112,7 @@ func requireAdminEmail(adminEmails map[string]bool, auditLog ...*audit.Logger) f
 		email = strings.ToLower(strings.TrimSpace(email))
 		if email == "" || !adminEmails[email] {
 			if al != nil {
-				al.Record(c.Context(), "admin_auth_failure", "api:"+email, c.Path(), map[string]interface{}{"reason": "non_admin_email"}, "denied")
+				al.Record(c.Context(), "admin_auth_failure", "api:"+email, c.Path(), map[string]any{"reason": "non_admin_email"}, "denied")
 			}
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "admin only"})
 		}

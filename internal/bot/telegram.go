@@ -437,7 +437,7 @@ func (b *Bot) HandleCommandForChat(ctx context.Context, chatID int64, text strin
 			b.mu.Unlock()
 			log.Info().Int64("chat_id", chatID).Msg("kill switch reset challenge issued")
 			if b.audit != nil {
-				b.audit.Record(ctx, "killswitch_reset_challenge", fmt.Sprintf("telegram:%d", chatID), "kill_switch", map[string]interface{}{"reason": reason}, "ok")
+				b.audit.Record(ctx, "killswitch_reset_challenge", fmt.Sprintf("telegram:%d", chatID), "kill_switch", map[string]any{"reason": reason}, "ok")
 			}
 			return fmt.Sprintf("Confirm within 60s with: /killswitch confirm %s", code)
 		}
@@ -452,14 +452,14 @@ func (b *Bot) HandleCommandForChat(ctx context.Context, chatID int64, text strin
 			if !ok || time.Now().UTC().After(ch.expiresAt) || ch.code != code {
 				log.Warn().Int64("chat_id", chatID).Msg("invalid or expired kill switch confirmation code")
 				if b.audit != nil {
-					b.audit.Record(ctx, "killswitch_reset", fmt.Sprintf("telegram:%d", chatID), "kill_switch", map[string]interface{}{"reason": "invalid_or_expired_code"}, "denied")
+					b.audit.Record(ctx, "killswitch_reset", fmt.Sprintf("telegram:%d", chatID), "kill_switch", map[string]any{"reason": "invalid_or_expired_code"}, "denied")
 				}
 				return "Invalid or expired confirmation code."
 			}
 			_ = b.store.UpsertRiskState(ctx, time.Now().UTC(), storage.RiskState{KillSwitchActive: false, KillSwitchReason: "telegram reset: " + ch.reason})
 			log.Info().Int64("chat_id", chatID).Str("reason", ch.reason).Msg("kill switch reset confirmed")
 			if b.audit != nil {
-				b.audit.Record(ctx, "killswitch_reset", fmt.Sprintf("telegram:%d", chatID), "kill_switch", map[string]interface{}{"reason": ch.reason}, "ok")
+				b.audit.Record(ctx, "killswitch_reset", fmt.Sprintf("telegram:%d", chatID), "kill_switch", map[string]any{"reason": ch.reason}, "ok")
 			}
 			return "Kill switch reset: " + ch.reason
 		}
@@ -717,7 +717,7 @@ func (b *Bot) HandleCommandForChat(ctx context.Context, chatID int64, text strin
 			return "Failed retiring strategy: " + err.Error()
 		}
 		if b.audit != nil {
-			b.audit.Record(ctx, "composer_retire", fmt.Sprintf("telegram:%d", chatID), strconv.Itoa(id), map[string]interface{}{"reason": reason}, "ok")
+			b.audit.Record(ctx, "composer_retire", fmt.Sprintf("telegram:%d", chatID), strconv.Itoa(id), map[string]any{"reason": reason}, "ok")
 		}
 		return fmt.Sprintf("Retired strategy #%d: %s", id, reason)
 

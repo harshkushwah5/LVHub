@@ -585,7 +585,7 @@ func BuildOptionsSignal(symbol string, spot float64, expiry time.Time, quotes []
 		LotSize:    lotSize,
 		StopLoss:   stopLoss,
 		Reason:     reason,
-		Context: map[string]interface{}{
+		Context: map[string]any{
 			"pcr":             an.OIPCR,
 			"max_pain":        an.MaxPain,
 			"max_pain_active": an.MaxPainActive,
@@ -683,7 +683,7 @@ func (a *OptionsChainAgent) Run(ctx context.Context) (*AgentReport, error) {
 		signals = append(signals, sig)
 
 		if a.store != nil {
-			dataMap := map[string]interface{}{
+			dataMap := map[string]any{
 				"spot":               an.Spot,
 				"oi_pcr":             an.OIPCR,
 				"volume_pcr":         an.VolumePCR,
@@ -722,7 +722,7 @@ func (a *OptionsChainAgent) Run(ctx context.Context) (*AgentReport, error) {
 		Agent:      a.Name(),
 		ReportType: "options_analysis",
 		Symbol:     "NIFTY",
-		Data:       map[string]interface{}{"analyses": analyses},
+		Data:       map[string]any{"analyses": analyses},
 		Signals:    signals,
 		Confidence: conf,
 		Timestamp:  now,

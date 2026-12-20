@@ -4,18 +4,18 @@ import "time"
 
 // OptionsSignal represents an actionable or WAIT signal in options_signals.
 type OptionsSignal struct {
-	ID         int                    `json:"id"`
-	Symbol     string                 `json:"symbol"`
-	Direction  string                 `json:"direction"`  // CE, PE, WAIT
-	Confidence float64                `json:"confidence"` // 0 to 100
-	Strike     float64                `json:"strike"`
-	Expiry     time.Time              `json:"expiry"`
-	Premium    float64                `json:"premium"`
-	LotSize    int                    `json:"lot_size"`
-	StopLoss   float64                `json:"stop_loss"`
-	Reason     string                 `json:"reason"`
-	Context    map[string]interface{} `json:"context"`
-	CreatedAt  time.Time              `json:"created_at"`
+	ID         int            `json:"id"`
+	Symbol     string         `json:"symbol"`
+	Direction  string         `json:"direction"`  // CE, PE, WAIT
+	Confidence float64        `json:"confidence"` // 0 to 100
+	Strike     float64        `json:"strike"`
+	Expiry     time.Time      `json:"expiry"`
+	Premium    float64        `json:"premium"`
+	LotSize    int            `json:"lot_size"`
+	StopLoss   float64        `json:"stop_loss"`
+	Reason     string         `json:"reason"`
+	Context    map[string]any `json:"context"`
+	CreatedAt  time.Time      `json:"created_at"`
 }
 
 // OptionsTrade represents a tracked options trade in options_trades.

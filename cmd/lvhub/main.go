@@ -328,10 +328,10 @@ func main() {
 
 	bus := eventbus.New(log.Logger)
 	pgBus := eventbus.NewPGBus(store.Pool, log.Logger)
-	riskMgr := risk.NewManagerV2(store, bus, cfg.Risk, log.Logger)
+	riskMgr := risk.NewManager(store, bus, cfg.Risk, log.Logger)
 	riskMgr.AttachAudit(auditLogger)
 	smartEntry := entry.New(angelClient, store, bus, log.Logger)
-	mgr.AttachWeek3(bus, riskMgr, smartEntry)
+	mgr.AttachBusRiskAndEntry(bus, riskMgr, smartEntry)
 	mgr.SetLVTradeBridgeEnabled(cfg.LVTradeBridgeEnabled)
 
 	monitor := ops.NewMonitor(tgClient, cfg.TelegramChatID, ops.StaticInfo{
@@ -624,7 +624,7 @@ func main() {
 	h.AttachScorecard(func(c context.Context, days int) (any, error) {
 		return scorecard.Load(c, store, days, time.Now())
 	})
-	h.AttachWeek3(bus, riskMgr, vixAn)
+	h.AttachBusRiskAndVIX(bus, riskMgr, vixAn)
 	h.AttachSecurity(cfg.ServiceAPIKey, cfg.AdminEmails, cfAccess, auditLogger)
 	h.AttachPaper(paperTrader)
 	h.AttachComposer(comp, promoter)

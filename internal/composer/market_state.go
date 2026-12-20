@@ -33,9 +33,9 @@ type Storer interface {
 
 // MarketState holds a point-in-time snapshot of all primitive indicator values for a symbol.
 type MarketState struct {
-	Symbol    string                 `json:"symbol"`
-	Timestamp time.Time              `json:"timestamp"`
-	Values    map[string]interface{} `json:"values"`
+	Symbol    string         `json:"symbol"`
+	Timestamp time.Time      `json:"timestamp"`
+	Values    map[string]any `json:"values"`
 }
 
 // StateBuilder builds MarketState from DB queries and live references.
@@ -54,7 +54,7 @@ func (b *StateBuilder) BuildFor(ctx context.Context, symbol string) (MarketState
 	state := MarketState{
 		Symbol:    symbol,
 		Timestamp: now,
-		Values:    make(map[string]interface{}),
+		Values:    make(map[string]any),
 	}
 
 	state.Values["session"] = classifyISTSession(now)
@@ -106,7 +106,7 @@ func (b *StateBuilder) BuildFor(ctx context.Context, symbol string) (MarketState
 					state.Values["sentiment_score"] = sc
 				}
 			case "options_chain":
-				if symData, ok := r.Data[symbol].(map[string]interface{}); ok {
+				if symData, ok := r.Data[symbol].(map[string]any); ok {
 					if v, ok := toFloatOK(symData["oi_pcr"]); ok {
 						state.Values["pcr_oi"] = v
 					}
@@ -160,7 +160,7 @@ func classifyISTSession(t time.Time) string {
 	}
 }
 
-func toFloatOK(v interface{}) (float64, bool) {
+func toFloatOK(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
 		return x, true

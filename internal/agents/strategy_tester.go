@@ -249,7 +249,7 @@ func (a *StrategyTesterAgent) Run(ctx context.Context) (*AgentReport, error) {
 				StrategyName: m.StrategyName,
 				Symbol:       m.Symbol,
 				PnL:          m.TotalPnL,
-				Result: map[string]interface{}{
+				Result: map[string]any{
 					"win_rate":     m.WinRate,
 					"avg_pnl":      m.AvgPnL,
 					"max_drawdown": m.MaxDrawdown,
@@ -285,7 +285,7 @@ func (a *StrategyTesterAgent) Run(ctx context.Context) (*AgentReport, error) {
 		})
 	}
 
-	data := map[string]interface{}{"rankings": top}
+	data := map[string]any{"rankings": top}
 	rep := &AgentReport{
 		Agent:      a.Name(),
 		ReportType: "strategy_ranking",

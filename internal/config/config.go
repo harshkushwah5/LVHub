@@ -26,7 +26,7 @@ type RiskConfig struct {
 	DailyLossLimit  float64 `mapstructure:"daily_loss_limit"`
 }
 
-// RiskLimits aliases RiskConfig for RiskManagerV2.
+// RiskLimits aliases RiskConfig for risk.Manager.
 type RiskLimits = RiskConfig
 
 // ComposerConfig configures the config-driven Strategy Composer.
@@ -39,7 +39,7 @@ type ComposerConfig struct {
 	ReviewTimeIST                 string  `mapstructure:"review_time_ist"`
 }
 
-// ComposerAutomationConfig configures Day 5 genetic automation & safeguards.
+// ComposerAutomationConfig configures the composer's genetic automation and its safeguards.
 type ComposerAutomationConfig struct {
 	MaxChildrenPerWeek          int     `mapstructure:"max_children_per_week"`
 	MaxChildrenPerParentPerWeek int     `mapstructure:"max_children_per_parent_per_week"`

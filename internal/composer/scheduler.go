@@ -11,7 +11,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/storage"
 )
 
-// AutoStorer extends Storer with Day 5 persistence methods.
+// AutoStorer extends Storer with the persistence the composer automation needs.
 type AutoStorer interface {
 	Storer
 	GetControls(ctx context.Context) (*storage.ComposerControls, error)

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWeek4OptionsEndpoints(t *testing.T) {
+func TestOptionsEndpoints(t *testing.T) {
 	h := NewHandlers(nil)
 	app := NewServer(nil, h)
 

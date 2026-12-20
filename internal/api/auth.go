@@ -18,14 +18,14 @@ func APIKeyMiddleware(expectedKey string, auditLog ...*audit.Logger) fiber.Handl
 	return func(c *fiber.Ctx) error {
 		if expectedKey == "" {
 			if al != nil {
-				al.Record(c.Context(), "auth_failure", "api:"+c.IP(), c.Path(), map[string]interface{}{"reason": "api_key_not_configured"}, "denied")
+				al.Record(c.Context(), "auth_failure", "api:"+c.IP(), c.Path(), map[string]any{"reason": "api_key_not_configured"}, "denied")
 			}
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}
 		key := c.Get("X-API-Key")
 		if key == "" || subtle.ConstantTimeCompare([]byte(key), []byte(expectedKey)) != 1 {
 			if al != nil {
-				al.Record(c.Context(), "auth_failure", "api:"+c.IP(), c.Path(), map[string]interface{}{"reason": "invalid_api_key"}, "denied")
+				al.Record(c.Context(), "auth_failure", "api:"+c.IP(), c.Path(), map[string]any{"reason": "invalid_api_key"}, "denied")
 			}
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}

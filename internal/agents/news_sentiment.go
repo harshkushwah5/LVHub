@@ -47,10 +47,10 @@ func NewNewsSentimentAgent(news NewsProvider, openai JSONCompleter, store *stora
 // Name returns the agent identifier.
 func (a *NewsSentimentAgent) Name() string { return "news_sentiment" }
 
-// Run searches NSE/NIFTY news, summarizes via OpenAI, and persists report & sentiment signal.
 // NewsSentimentVersion is recorded with every scorecard prediction; bump it whenever this agent's logic changes.
 const NewsSentimentVersion = "2026-12-20"
 
+// Run searches NSE/NIFTY news, summarizes via OpenAI, and persists report & sentiment signal.
 func (a *NewsSentimentAgent) Run(ctx context.Context) (*AgentReport, error) {
 	now := time.Now().UTC()
 	queries := []string{"NSE India stock market today", "NIFTY Bank NIFTY outlook"}
@@ -104,7 +104,7 @@ func (a *NewsSentimentAgent) Run(ctx context.Context) (*AgentReport, error) {
 	}
 	strength := math.Min(1.0, math.Abs(parsed.OverallSentiment))
 
-	data := map[string]interface{}{
+	data := map[string]any{
 		"overall_sentiment": parsed.OverallSentiment,
 		"key_themes":        parsed.KeyThemes,
 		"risk_events":       parsed.RiskEvents,

@@ -16,13 +16,13 @@ var ErrAppendOnly = errors.New("audit_log is append-only: UPDATE and DELETE are 
 
 // Entry represents a single immutable audit log record.
 type Entry struct {
-	ID        int64                  `json:"id"`
-	Action    string                 `json:"action"`
-	Actor     string                 `json:"actor"`
-	Target    string                 `json:"target"`
-	Details   map[string]interface{} `json:"details"`
-	Result    string                 `json:"result"`
-	CreatedAt time.Time              `json:"created_at"`
+	ID        int64          `json:"id"`
+	Action    string         `json:"action"`
+	Actor     string         `json:"actor"`
+	Target    string         `json:"target"`
+	Details   map[string]any `json:"details"`
+	Result    string         `json:"result"`
+	CreatedAt time.Time      `json:"created_at"`
 }
 
 // Logger provides append-only audit logging backed by PostgreSQL (with in-memory fallback for tests).
@@ -41,7 +41,7 @@ func NewLogger(pool *pgxpool.Pool, log zerolog.Logger) *Logger {
 }
 
 // Record appends a new entry to audit_log. Never updates or deletes.
-func (l *Logger) Record(ctx context.Context, action, actor, target string, details map[string]interface{}, result string) {
+func (l *Logger) Record(ctx context.Context, action, actor, target string, details map[string]any, result string) {
 	if l == nil {
 		return
 	}
@@ -49,7 +49,7 @@ func (l *Logger) Record(ctx context.Context, action, actor, target string, detai
 		result = "ok"
 	}
 	if details == nil {
-		details = map[string]interface{}{}
+		details = map[string]any{}
 	}
 
 	l.mu.Lock()

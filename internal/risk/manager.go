@@ -15,7 +15,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/storage"
 )
 
-// TradeOutcome represents a closed trade for RiskManagerV2 state updates.
+// TradeOutcome represents a closed trade for Manager state updates.
 type TradeOutcome struct {
 	PnL float64
 }
@@ -26,8 +26,8 @@ type StrategyEdge struct {
 	PayoffRatio float64 // avg_win / avg_loss
 }
 
-// RiskManagerV2 enforces hard kill switches, quarter-Kelly sizing, and drawdown scaling.
-type RiskManagerV2 struct {
+// Manager enforces hard kill switches, quarter-Kelly sizing, and drawdown scaling.
+type Manager struct {
 	mu     sync.Mutex
 	store  *storage.Store
 	bus    *eventbus.EventBus
@@ -51,8 +51,8 @@ type RiskManagerV2 struct {
 	sentSignalIDs     map[int64]bool
 }
 
-// NewManagerV2 constructs a RiskManagerV2 initialized with configured limits.
-func NewManagerV2(store *storage.Store, bus *eventbus.EventBus, limits config.RiskLimits, log zerolog.Logger) *RiskManagerV2 {
+// NewManager constructs a Manager initialized with configured limits.
+func NewManager(store *storage.Store, bus *eventbus.EventBus, limits config.RiskLimits, log zerolog.Logger) *Manager {
 	if limits.MaxCapital <= 0 {
 		limits.MaxCapital = 15000
 	}
@@ -62,7 +62,7 @@ func NewManagerV2(store *storage.Store, bus *eventbus.EventBus, limits config.Ri
 	if limits.DailyLossLimit <= 0 {
 		limits.DailyLossLimit = 2000
 	}
-	return &RiskManagerV2{
+	return &Manager{
 		store:         store,
 		bus:           bus,
 		limits:        limits,
@@ -77,28 +77,28 @@ func NewManagerV2(store *storage.Store, bus *eventbus.EventBus, limits config.Ri
 }
 
 // Limits returns the configured risk limits.
-func (rm *RiskManagerV2) Limits() config.RiskLimits {
+func (rm *Manager) Limits() config.RiskLimits {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	return rm.limits
 }
 
-// AttachAudit attaches an append-only audit logger to RiskManagerV2.
-func (rm *RiskManagerV2) AttachAudit(al *audit.Logger) {
+// AttachAudit attaches an append-only audit logger to Manager.
+func (rm *Manager) AttachAudit(al *audit.Logger) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	rm.audit = al
 }
 
 // SetStrategyEdge registers win_rate (0..1) and payoff_ratio for Kelly sizing.
-func (rm *RiskManagerV2) SetStrategyEdge(strategyName string, winRate, payoffRatio float64) {
+func (rm *Manager) SetStrategyEdge(strategyName string, winRate, payoffRatio float64) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	rm.edges[strategyName] = StrategyEdge{WinRate: winRate, PayoffRatio: payoffRatio}
 }
 
 // CheckKillSwitch returns (active, reason, nil).
-func (rm *RiskManagerV2) CheckKillSwitch(ctx context.Context) (bool, string, error) {
+func (rm *Manager) CheckKillSwitch(ctx context.Context) (bool, string, error) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	if rm.killSwitchActive {
@@ -118,7 +118,7 @@ func (rm *RiskManagerV2) CheckKillSwitch(ctx context.Context) (bool, string, err
 // It stays available to the API, but nothing sizes with it: a Kelly fraction needs a measured win rate
 // and payoff, and without a registered edge the defaults (win rate 0.55, payoff 1.5) are assumptions.
 // Paper entries are one lot checked against the gate's limits (paper.Trader.Open).
-func (rm *RiskManagerV2) KellyPositionValue(strategyName string) float64 {
+func (rm *Manager) KellyPositionValue(strategyName string) float64 {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 
@@ -158,7 +158,7 @@ func (rm *RiskManagerV2) KellyPositionValue(strategyName string) float64 {
 
 // CalculatePositionSize returns trade quantity based on quarter-Kelly sizing and drawdown scaling.
 // Not used for paper entries; see KellyPositionValue.
-func (rm *RiskManagerV2) CalculatePositionSize(ctx context.Context, strategyName string, entryPrice, stopLoss float64) (int, error) {
+func (rm *Manager) CalculatePositionSize(ctx context.Context, strategyName string, entryPrice, stopLoss float64) (int, error) {
 	if active, reason, _ := rm.CheckKillSwitch(ctx); active {
 		return 0, fmt.Errorf("kill switch active: %s", reason)
 	}
@@ -177,7 +177,7 @@ func (rm *RiskManagerV2) CalculatePositionSize(ctx context.Context, strategyName
 }
 
 // UpdateDailyState updates capital, drawdown, consecutive losses, and triggers kill switches if breached.
-func (rm *RiskManagerV2) UpdateDailyState(ctx context.Context, res TradeOutcome) error {
+func (rm *Manager) UpdateDailyState(ctx context.Context, res TradeOutcome) error {
 	rm.mu.Lock()
 	rm.tradesCount++
 	rm.currentCap += res.PnL
@@ -231,7 +231,7 @@ func (rm *RiskManagerV2) UpdateDailyState(ctx context.Context, res TradeOutcome)
 }
 
 // ResetKillSwitch manually clears the kill switch.
-func (rm *RiskManagerV2) ResetKillSwitch(ctx context.Context, reason string) error {
+func (rm *Manager) ResetKillSwitch(ctx context.Context, reason string) error {
 	rm.mu.Lock()
 	rm.killSwitchActive = false
 	rm.killSwitchReason = ""
@@ -257,7 +257,7 @@ func (rm *RiskManagerV2) ResetKillSwitch(ctx context.Context, reason string) err
 	return nil
 }
 
-func (rm *RiskManagerV2) drawdownPctLocked() float64 {
+func (rm *Manager) drawdownPctLocked() float64 {
 	if rm.peakCap <= 0 || rm.currentCap >= rm.peakCap {
 		return 0
 	}
@@ -266,7 +266,7 @@ func (rm *RiskManagerV2) drawdownPctLocked() float64 {
 
 // ValidateOrderSafety enforces per-minute order throttle (max 3/min), daily turnover cap (5x capital),
 // price sanity (<= 2% diff from LTP, <= 0.5% spread), and signal_id replay protection.
-func (rm *RiskManagerV2) ValidateOrderSafety(ctx context.Context, signalID int64, symbol string, signalPrice, marketLTP, bid, ask, orderValue float64) error {
+func (rm *Manager) ValidateOrderSafety(ctx context.Context, signalID int64, symbol string, signalPrice, marketLTP, bid, ask, orderValue float64) error {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 
@@ -280,7 +280,7 @@ func (rm *RiskManagerV2) ValidateOrderSafety(ctx context.Context, signalID int64
 	// 1. Signal replay protection
 	if signalID > 0 && rm.sentSignalIDs[signalID] {
 		if rm.audit != nil {
-			rm.audit.Record(ctx, "trade_replay_blocked", "system", symbol, map[string]interface{}{"signal_id": signalID}, "denied")
+			rm.audit.Record(ctx, "trade_replay_blocked", "system", symbol, map[string]any{"signal_id": signalID}, "denied")
 		}
 		return fmt.Errorf("signal_id %d already executed (replay blocked)", signalID)
 	}
@@ -296,7 +296,7 @@ func (rm *RiskManagerV2) ValidateOrderSafety(ctx context.Context, signalID int64
 	rm.orderTimestamps = recent
 	if len(rm.orderTimestamps) >= 3 {
 		if rm.audit != nil {
-			rm.audit.Record(ctx, "order_throttle_exceeded", "system", symbol, map[string]interface{}{"orders_last_min": len(rm.orderTimestamps)}, "denied")
+			rm.audit.Record(ctx, "order_throttle_exceeded", "system", symbol, map[string]any{"orders_last_min": len(rm.orderTimestamps)}, "denied")
 		}
 		return fmt.Errorf("per-minute order throttle exceeded (max 3 orders/minute)")
 	}
@@ -306,7 +306,7 @@ func (rm *RiskManagerV2) ValidateOrderSafety(ctx context.Context, signalID int64
 	absVal := math.Abs(orderValue)
 	if rm.dailyTurnover+absVal > turnoverCap {
 		if rm.audit != nil {
-			rm.audit.Record(ctx, "daily_turnover_cap_hit", "system", symbol, map[string]interface{}{"daily_turnover": rm.dailyTurnover, "order_value": absVal, "cap": turnoverCap}, "denied")
+			rm.audit.Record(ctx, "daily_turnover_cap_hit", "system", symbol, map[string]any{"daily_turnover": rm.dailyTurnover, "order_value": absVal, "cap": turnoverCap}, "denied")
 		}
 		return fmt.Errorf("daily turnover cap exceeded: %.2f + %.2f > %.2f", rm.dailyTurnover, absVal, turnoverCap)
 	}
@@ -316,7 +316,7 @@ func (rm *RiskManagerV2) ValidateOrderSafety(ctx context.Context, signalID int64
 		diffPct := math.Abs(signalPrice-marketLTP) / marketLTP
 		if diffPct > 0.02 {
 			if rm.audit != nil {
-				rm.audit.Record(ctx, "price_sanity_rejected", "system", symbol, map[string]interface{}{"signal_price": signalPrice, "market_ltp": marketLTP, "diff_pct": diffPct}, "denied")
+				rm.audit.Record(ctx, "price_sanity_rejected", "system", symbol, map[string]any{"signal_price": signalPrice, "market_ltp": marketLTP, "diff_pct": diffPct}, "denied")
 			}
 			return fmt.Errorf("stale signal price %.2f differs from LTP %.2f by %.2f%% (>2%%)", signalPrice, marketLTP, diffPct*100)
 		}
@@ -325,7 +325,7 @@ func (rm *RiskManagerV2) ValidateOrderSafety(ctx context.Context, signalID int64
 		spreadPct := (ask - bid) / marketLTP
 		if spreadPct > 0.005 {
 			if rm.audit != nil {
-				rm.audit.Record(ctx, "spread_sanity_rejected", "system", symbol, map[string]interface{}{"bid": bid, "ask": ask, "ltp": marketLTP, "spread_pct": spreadPct}, "denied")
+				rm.audit.Record(ctx, "spread_sanity_rejected", "system", symbol, map[string]any{"bid": bid, "ask": ask, "ltp": marketLTP, "spread_pct": spreadPct}, "denied")
 			}
 			return fmt.Errorf("illiquid spread %.2f%% (>0.5%% of LTP)", spreadPct*100)
 		}

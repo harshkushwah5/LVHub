@@ -103,7 +103,7 @@ func (m *mockPaperStore) RecordPaperTick(_ context.Context, tick storage.PaperPo
 	return nil
 }
 
-func (m *mockPaperStore) InsertPatternObservation(_ context.Context, patternType string, _ map[string]interface{}, outcome string, pnl float64) error {
+func (m *mockPaperStore) InsertPatternObservation(_ context.Context, patternType string, _ map[string]any, outcome string, pnl float64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.observations = append(m.observations, struct {
@@ -143,7 +143,7 @@ func TestOpenPositionHappyAndRejects(t *testing.T) {
 	openedCh := bus.Subscribe(eventbus.EventTradeOpened, 4)
 
 	st := newMockPaperStore()
-	rm := risk.NewManagerV2(nil, bus, shippedLimits(), zerolog.Nop())
+	rm := risk.NewManager(nil, bus, shippedLimits(), zerolog.Nop())
 	rm.SetStrategyEdge("options", 0.60, 2.0)
 
 	tr := New(st, bus, &mockExitEvaluator{decision: exit.ExitDecision{Action: "hold"}}, rm, zerolog.Nop())
@@ -155,7 +155,7 @@ func TestOpenPositionHappyAndRejects(t *testing.T) {
 	// 2. Kelly no longer sizes paper entries. This used to be rejected because a negative Kelly edge
 	// gave zero quantity; the rule now is one lot against the gate's limits, so the same signal
 	// (premium 100, stop 80, lot 65) is rejected on risk: (100 - 80) x 65 = 1,300 > 750.
-	rmZero := risk.NewManagerV2(nil, bus, shippedLimits(), zerolog.Nop())
+	rmZero := risk.NewManager(nil, bus, shippedLimits(), zerolog.Nop())
 	rmZero.SetStrategyEdge("options", 0.20, 1.0)
 	trZero := New(st, bus, &mockExitEvaluator{decision: exit.ExitDecision{Action: "hold"}}, rmZero, zerolog.Nop())
 	_, err = trZero.OpenPosition(ctx, storage.OptionsSignal{Symbol: "NIFTY", Direction: "CE", Premium: 100, StopLoss: 80, LotSize: 65})
@@ -277,7 +277,7 @@ func TestOnTickAndCloseFeedsLearningAndRisk(t *testing.T) {
 	closedCh := bus.Subscribe(eventbus.EventTradeClosed, 4)
 
 	st := newMockPaperStore()
-	rm := risk.NewManagerV2(nil, bus, shippedLimits(), zerolog.Nop())
+	rm := risk.NewManager(nil, bus, shippedLimits(), zerolog.Nop())
 	rm.SetStrategyEdge("options", 0.60, 2.0)
 
 	eval := &mockExitEvaluator{decision: exit.ExitDecision{Action: "hold"}}

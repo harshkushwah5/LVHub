@@ -27,10 +27,10 @@ func (p *Promoter) AttachAudit(al *audit.Logger) { p.audit = al }
 
 func (p *Promoter) record(ctx context.Context, action string, strategyID int, reason string) {
 	p.audit.Record(ctx, action, "composer:promoter", fmt.Sprintf("strategy_id=%d", strategyID),
-		map[string]interface{}{"reason": reason}, "ok")
+		map[string]any{"reason": reason}, "ok")
 }
 
-// NewPromoter constructs a Promoter with default Day 4 thresholds (50 trades, 10 max active, 5% edge, p < 0.05).
+// NewPromoter constructs a Promoter with default thresholds (50 trades, 10 max active, 5% edge, p < 0.05).
 func NewPromoter(c *Composer, store Storer, log zerolog.Logger) *Promoter {
 	return &Promoter{
 		composer:        c,
