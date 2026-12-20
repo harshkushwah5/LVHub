@@ -61,6 +61,8 @@ Consensus: `consensus.mode: equal` (one vote per agent) is the live rule. A scor
 
 Pending decisions: `bin\lvhub.exe decisions-status [--json]` reads stored data only and says, for each decision in `docs/DECISIONS.md`, whether its precondition is `MET`, `NOT MET` or `CANNOT TELL` (with what is missing). It never writes; the bridge dry-run approval is a line `bridge-dry-run: approved <date>` that Harsh adds to `docs/approvals.md`. Starts, bridge mode changes and stall / agent-failure incidents are stored in `ops_events` from 2026-12-20 on. The 15:45 Telegram message carries one line with the count of `MET`.
 
+The LVTrade bridge needs both `lvtrade_bridge.enabled: true` in `config.yaml` and `LVTRADE_BRIDGE_ENABLED=true` in the environment; it runs in dry run if either asks for dry run. `config.yaml` can only turn it off, never on.
+
 Risk limits are frozen in `config/frozen_risk.json`; every freeze is appended to `docs/risk_changes.jsonl`. At start, a limit under `risk:` or `paper_trading.max_concurrent_positions` that is higher than the frozen value stops LVHub from starting (with a Telegram alert); a lower one starts with a warning. To change limits on purpose, edit `config.yaml` and run `bin\lvhub.exe freeze-risk --reason "<why>"` (add `--allow-looser-risk` for a higher value).
 
 Nothing changes itself: the 15:45 learning review only proposes parameter promotions and A/B conclusions, scheduled strategy generation is off (turn it on with the composer resume command once the base loop has two clean weeks), and the promoter's automatic retire / recommend_live changes go to the audit log. Going live stays a human command.

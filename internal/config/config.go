@@ -54,39 +54,42 @@ type ComposerAutomationConfig struct {
 
 // Config aggregates secrets from .env/env and strategy/risk config from config.yaml.
 type Config struct {
-	DatabaseURL            string                   `mapstructure:"database_url"`
-	AngelAPIKey            string                   `mapstructure:"angel_api_key"`
-	AngelClientCode        string                   `mapstructure:"angel_client_code"`
-	AngelMPIN              string                   `mapstructure:"angel_mpin"`
-	AngelTOTPSecret        string                   `mapstructure:"angel_totp_secret"`
-	AngelBaseURL           string                   `mapstructure:"angel_base_url"`
-	TavilyAPIKey           string                   `mapstructure:"tavily_api_key"`
-	TavilyBaseURL          string                   `mapstructure:"tavily_base_url"`
-	OpenAIAPIKey           string                   `mapstructure:"openai_api_key"`
-	OpenAIModel            string                   `mapstructure:"openai_model"`
-	OpenAIBaseURL          string                   `mapstructure:"openai_base_url"`
-	TelegramBotToken       string                   `mapstructure:"telegram_bot_token"`
-	TelegramChatID         string                   `mapstructure:"telegram_chat_id"`
-	LVTradeBaseURL         string                   `mapstructure:"lvtrade_base_url"`
-	LVTradeDataPath        string                   `mapstructure:"lvtrade_data_path"`
-	AppEnv                 string                   `mapstructure:"app_env"`
-	CFAccessTeamDomain     string                   `mapstructure:"cf_access_team_domain"`
-	CFAccessAud            string                   `mapstructure:"cf_access_aud"`
-	AdminEmails            map[string]bool          `mapstructure:"-"`
-	ServiceAPIKey          string                   `mapstructure:"lvhub_service_api_key"`
-	TelegramAllowedChatIDs []int64                  `mapstructure:"-"`
-	TelegramAdminChatIDs   []int64                  `mapstructure:"-"`
-	ServerPort             int                      `mapstructure:"server_port"`
-	PaperTradingEnabled    bool                     `mapstructure:"paper_trading_enabled"`
-	TargetRiskMultiple     float64                  `mapstructure:"target_risk_multiple"`
-	MaxConcurrentPositions int                      `mapstructure:"max_concurrent_positions"`
-	LVTradeBridgeEnabled   bool                     `mapstructure:"lvtrade_bridge_enabled"`
-	LVTradeBridgeDryRun    bool                     `mapstructure:"lvtrade_bridge_dry_run"`
-	LVTradeCallbackURL     string                   `mapstructure:"lvtrade_callback_url"`
-	Strategies             []StrategyConfig         `mapstructure:"strategies"`
-	Risk                   RiskConfig               `mapstructure:"risk"`
-	Composer               ComposerConfig           `mapstructure:"composer"`
-	ComposerAutomation     ComposerAutomationConfig `mapstructure:"-"`
+	DatabaseURL            string          `mapstructure:"database_url"`
+	AngelAPIKey            string          `mapstructure:"angel_api_key"`
+	AngelClientCode        string          `mapstructure:"angel_client_code"`
+	AngelMPIN              string          `mapstructure:"angel_mpin"`
+	AngelTOTPSecret        string          `mapstructure:"angel_totp_secret"`
+	AngelBaseURL           string          `mapstructure:"angel_base_url"`
+	TavilyAPIKey           string          `mapstructure:"tavily_api_key"`
+	TavilyBaseURL          string          `mapstructure:"tavily_base_url"`
+	OpenAIAPIKey           string          `mapstructure:"openai_api_key"`
+	OpenAIModel            string          `mapstructure:"openai_model"`
+	OpenAIBaseURL          string          `mapstructure:"openai_base_url"`
+	TelegramBotToken       string          `mapstructure:"telegram_bot_token"`
+	TelegramChatID         string          `mapstructure:"telegram_chat_id"`
+	LVTradeBaseURL         string          `mapstructure:"lvtrade_base_url"`
+	LVTradeDataPath        string          `mapstructure:"lvtrade_data_path"`
+	AppEnv                 string          `mapstructure:"app_env"`
+	CFAccessTeamDomain     string          `mapstructure:"cf_access_team_domain"`
+	CFAccessAud            string          `mapstructure:"cf_access_aud"`
+	AdminEmails            map[string]bool `mapstructure:"-"`
+	ServiceAPIKey          string          `mapstructure:"lvhub_service_api_key"`
+	TelegramAllowedChatIDs []int64         `mapstructure:"-"`
+	TelegramAdminChatIDs   []int64         `mapstructure:"-"`
+	ServerPort             int             `mapstructure:"server_port"`
+	PaperTradingEnabled    bool            `mapstructure:"paper_trading_enabled"`
+	TargetRiskMultiple     float64         `mapstructure:"target_risk_multiple"`
+	MaxConcurrentPositions int             `mapstructure:"max_concurrent_positions"`
+	LVTradeBridgeEnabled   bool            `mapstructure:"lvtrade_bridge_enabled"`
+	LVTradeBridgeDryRun    bool            `mapstructure:"lvtrade_bridge_dry_run"`
+	// LVTradeBridgeCapped is set when config.yaml's lvtrade_bridge section turned off (or forced into
+	// dry run) a bridge that LVTRADE_BRIDGE_ENABLED / LVTRADE_BRIDGE_DRY_RUN asked for.
+	LVTradeBridgeCapped string                   `mapstructure:"-"`
+	LVTradeCallbackURL  string                   `mapstructure:"lvtrade_callback_url"`
+	Strategies          []StrategyConfig         `mapstructure:"strategies"`
+	Risk                RiskConfig               `mapstructure:"risk"`
+	Composer            ComposerConfig           `mapstructure:"composer"`
+	ComposerAutomation  ComposerAutomationConfig `mapstructure:"-"`
 	// AgentMinIntervalMinutes: agents.<name>.min_interval_minutes. An agent runs fresh at most once
 	// per interval; in between its last report is reused for consensus.
 	AgentMinIntervalMinutes map[string]int `mapstructure:"-"`
@@ -226,6 +229,8 @@ func Load(configPaths ...string) (*Config, error) {
 		ThrottleDurationHours:       v.GetInt("composer_automation.cost_guard.throttle_duration_hours"),
 	}
 	cfg.ConsensusMode = strings.ToLower(strings.TrimSpace(v.GetString("consensus.mode")))
+	applyBridgeCeiling(cfg, v.IsSet("lvtrade_bridge.enabled"), v.GetBool("lvtrade_bridge.enabled"),
+		v.IsSet("lvtrade_bridge.dry_run"), v.GetBool("lvtrade_bridge.dry_run"))
 	cfg.AgentMinIntervalMinutes = map[string]int{
 		"news_sentiment":  v.GetInt("agents.news_sentiment.min_interval_minutes"),
 		"strategy_tester": v.GetInt("agents.strategy_tester.min_interval_minutes"),
@@ -304,4 +309,21 @@ func (c *Config) ValidateSecrets() error {
 		return fmt.Errorf("LVHUB_SERVICE_API_KEY must be at least 32 characters")
 	}
 	return nil
+}
+
+// applyBridgeCeiling makes config.yaml's lvtrade_bridge section a ceiling on the environment
+// switches: the bridge runs only if both config.yaml and LVTRADE_BRIDGE_ENABLED enable it, and it
+// runs in dry run if either config.yaml or LVTRADE_BRIDGE_DRY_RUN asks for dry run. It can only
+// turn the bridge off or into dry run, never on. Runtime admin commands (API, Telegram) are unchanged.
+func applyBridgeCeiling(cfg *Config, enabledSet, yamlEnabled, dryRunSet, yamlDryRun bool) {
+	if enabledSet && !yamlEnabled && cfg.LVTradeBridgeEnabled {
+		cfg.LVTradeBridgeEnabled = false
+		cfg.LVTradeBridgeCapped = "lvtrade_bridge.enabled is false in config.yaml: bridge kept disabled although the environment enables it"
+	}
+	if dryRunSet && yamlDryRun && !cfg.LVTradeBridgeDryRun {
+		cfg.LVTradeBridgeDryRun = true
+		if cfg.LVTradeBridgeCapped == "" {
+			cfg.LVTradeBridgeCapped = "lvtrade_bridge.dry_run is true in config.yaml: bridge kept in dry run although the environment turns dry run off"
+		}
+	}
 }

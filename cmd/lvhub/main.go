@@ -309,6 +309,9 @@ func main() {
 	lvBridge.Configure(cfg.LVTradeCallbackURL, cfg.LVTradeBridgeEnabled, cfg.LVTradeBridgeDryRun, log.Logger)
 	lvBridge.AttachAudit(auditLogger)
 	lvBridge.SetAPIKey(cfg.ServiceAPIKey)
+	if cfg.LVTradeBridgeCapped != "" {
+		log.Warn().Msg(cfg.LVTradeBridgeCapped)
+	}
 	if cfg.LVTradeBridgeEnabled && !cfg.LVTradeBridgeDryRun {
 		log.Warn().Msg("LVTrade bridge is ENABLED with DRY_RUN=false — real signals will be sent to LVTrade")
 	} else if cfg.LVTradeBridgeEnabled && cfg.LVTradeBridgeDryRun {
