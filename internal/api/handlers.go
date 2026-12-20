@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,8 @@ type Handlers struct {
 	sseLimiter    *SSERateLimiter
 	health        func(postgresOK bool) map[string]any
 	scorecard     func(ctx context.Context, days int) (any, error)
+	// remoteIP gives the caller's address to the local-caller admin check; nil means the TCP peer.
+	remoteIP func(c *fiber.Ctx) net.IP
 }
 
 // AttachScorecard sets the source of GET /api/scorecard.

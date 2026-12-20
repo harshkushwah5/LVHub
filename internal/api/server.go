@@ -51,7 +51,11 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 		api.Use(h.cfAccess.Middleware())
 	}
 
-	adminMW := func(c *fiber.Ctx) error { return c.Next() }
+	remoteIP := h.remoteIP
+	if remoteIP == nil {
+		remoteIP = peerIP
+	}
+	adminMW := requireLocalCaller(remoteIP, h.audit)
 	if h.cfAccess != nil || len(h.adminEmails) > 0 {
 		adminMW = requireAdminEmail(h.adminEmails, h.audit)
 	}
@@ -74,7 +78,7 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	api.Get("/analytics/sr/:symbol", h.GetAnalyticsSR)
 	api.Get("/backtest/:strategy", h.GetBacktest)
 	api.Get("/watchlist", h.GetWatchlist)
-	api.Post("/watchlist", h.PostWatchlist)
+	api.Post("/watchlist", adminMW, h.PostWatchlist)
 	api.Delete("/watchlist/:symbol", adminMW, h.DeleteWatchlist)
 
 	// Week 3 Endpoints

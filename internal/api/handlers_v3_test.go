@@ -27,6 +27,7 @@ func TestWeek3APIEndpointsAndSSE(t *testing.T) {
 
 	h := NewHandlers(nil)
 	h.AttachWeek3(bus, rm, vix)
+	h.remoteIP = loopbackCaller // the admin routes below are called from this machine
 	app := NewServer(nil, h)
 
 	routes := []string{
