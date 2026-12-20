@@ -113,7 +113,10 @@ func (p *Promoter) PromoteToLive(ctx context.Context, strategyID int) error {
 	if strat.Status != "recommend_live" {
 		return fmt.Errorf("strategy %d not in recommend_live status", strategyID)
 	}
-	actives, _ := p.store.GetActiveStrategies(ctx)
+	actives, activesErr := p.store.GetActiveStrategies(ctx)
+	if activesErr != nil {
+		p.log.Warn().Err(activesErr).Msg("get active strategies failed")
+	}
 	if len(actives) > p.maxActive {
 		return fmt.Errorf("cap reached: %d active strategies", len(actives))
 	}

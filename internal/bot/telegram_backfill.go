@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/harshkushwah5/LVHub/internal/backfill"
 	"github.com/rs/zerolog"
 )
@@ -55,7 +57,9 @@ func (b *Bot) cmdBackfillRun(ctx context.Context, chatID int64, parts []string) 
 				days = d
 			}
 		}
-		_, _ = sched.EnqueueJob(ctx, "candles", sym, tf, to.AddDate(0, 0, -days), to)
+		if _, err := sched.EnqueueJob(ctx, "candles", sym, tf, to.AddDate(0, 0, -days), to); err != nil {
+			log.Warn().Err(err).Msg("enqueue job failed")
+		}
 	} else {
 		if len(parts) >= 3 {
 			if d, err := strconv.Atoi(parts[2]); err == nil && d > 0 {
@@ -63,12 +67,24 @@ func (b *Bot) cmdBackfillRun(ctx context.Context, chatID int64, parts []string) 
 			}
 		}
 		from := to.AddDate(0, 0, -days)
-		_, _ = sched.EnqueueJob(ctx, "candles", "NIFTY", "ONE_DAY", from, to)
-		_, _ = sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "ONE_DAY", from, to)
-		_, _ = sched.EnqueueJob(ctx, "vix", "INDIAVIX", "ONE_DAY", from, to)
-		_, _ = sched.EnqueueJob(ctx, "bhavcopy", "", "DAILY_EOD", from, to)
+		if _, err := sched.EnqueueJob(ctx, "candles", "NIFTY", "ONE_DAY", from, to); err != nil {
+			log.Warn().Err(err).Msg("enqueue job failed")
+		}
+		if _, err := sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "ONE_DAY", from, to); err != nil {
+			log.Warn().Err(err).Msg("enqueue job failed")
+		}
+		if _, err := sched.EnqueueJob(ctx, "vix", "INDIAVIX", "ONE_DAY", from, to); err != nil {
+			log.Warn().Err(err).Msg("enqueue job failed")
+		}
+		if _, err := sched.EnqueueJob(ctx, "bhavcopy", "", "DAILY_EOD", from, to); err != nil {
+			log.Warn().Err(err).Msg("enqueue job failed")
+		}
 	}
-	go func() { _ = sched.RunPending(context.Background()) }()
+	go func() {
+		if err := sched.RunPending(context.Background()); err != nil {
+			log.Warn().Err(err).Msg("backfill run failed")
+		}
+	}()
 	return fmt.Sprintf("Enqueued backfill (%dd) in background.", days)
 }
 
@@ -95,7 +111,11 @@ func (b *Bot) cmdLvtradeImport(ctx context.Context, chatID int64, parts []string
 		lvPath = "D:/harsh/Trade tool/data"
 	}
 	imp := backfill.NewLVTradeImporter(b.store, lvPath, zerolog.Nop())
-	go func() { _, _ = imp.ImportAll(context.Background()) }()
+	go func() {
+		if _, err := imp.ImportAll(context.Background()); err != nil {
+			log.Warn().Err(err).Msg("lvtrade import failed")
+		}
+	}()
 	return fmt.Sprintf("Started LVTrade local import from %s in background.", lvPath)
 }
 

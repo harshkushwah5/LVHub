@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net"
-	"strconv"
 	"strings"
 	"time"
 
@@ -152,7 +151,7 @@ func (h *Handlers) GetHealth(c *fiber.Ctx) error {
 
 // GetReports handles GET /api/reports?limit=20.
 func (h *Handlers) GetReports(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
+	limit := c.QueryInt("limit", 20)
 	if limit <= 0 {
 		limit = 20
 	}
@@ -168,7 +167,7 @@ func (h *Handlers) GetReports(c *fiber.Ctx) error {
 
 // GetSignals handles GET /api/signals.
 func (h *Handlers) GetSignals(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
+	limit := c.QueryInt("limit", 20)
 	if limit <= 0 {
 		limit = 20
 	}
@@ -229,7 +228,7 @@ func (h *Handlers) GetAudit(c *fiber.Ctx) error {
 			since = t
 		}
 	}
-	limit, _ := strconv.Atoi(c.Query("limit", "100"))
+	limit := c.QueryInt("limit", 100)
 	entries, err := h.audit.Query(c.Context(), action, since, limit)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})

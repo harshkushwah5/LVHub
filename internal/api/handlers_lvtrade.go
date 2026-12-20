@@ -69,7 +69,7 @@ func (h *LVTradeCallbackHandler) HandleCallback(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "callback store unavailable"})
 	}
 
-	payload, _ := json.Marshal(req)
+	payload, _ := json.Marshal(req) // plain data: Marshal cannot fail
 	cbID, isNew, err := h.store.StoreCallback(c.Context(), req.LVHubSignalID, req.Type, payload, req.IdempotencyKey)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "store failed: " + err.Error()})
@@ -80,10 +80,14 @@ func (h *LVTradeCallbackHandler) HandleCallback(c *fiber.Ctx) error {
 	}
 
 	if err := h.applyCallback(c.Context(), req); err != nil {
-		_ = h.store.MarkCallbackApplyError(c.Context(), cbID, err.Error())
+		if err := h.store.MarkCallbackApplyError(c.Context(), cbID, err.Error()); err != nil {
+			h.log.Warn().Err(err).Msg("mark callback apply error failed")
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "apply failed: " + err.Error()})
 	}
-	_ = h.store.MarkCallbackApplied(c.Context(), cbID)
+	if err := h.store.MarkCallbackApplied(c.Context(), cbID); err != nil {
+		h.log.Warn().Err(err).Msg("mark callback applied failed")
+	}
 
 	return c.JSON(fiber.Map{"ok": true, "callback_id": cbID})
 }
@@ -102,11 +106,15 @@ func (h *LVTradeCallbackHandler) applyCallback(ctx context.Context, req LVTradeC
 	case "reject":
 		return h.store.UpdateOutboundStatus(ctx, req.LVHubSignalID, "rejected", req.LVTradeOrderID, req.Reason)
 	case "close":
-		_ = h.store.UpdateOutboundStatus(ctx, req.LVHubSignalID, "closed", req.LVTradeOrderID, "")
+		if err := h.store.UpdateOutboundStatus(ctx, req.LVHubSignalID, "closed", req.LVTradeOrderID, ""); err != nil {
+			h.log.Warn().Err(err).Msg("update outbound status failed")
+		}
 
 		if outbound.SourcePaperPositionID > 0 {
-			_ = h.store.ClosePaperPositionWithReality(ctx, outbound.SourcePaperPositionID,
-				req.ExitPrice, req.PnL, "lvtrade_closed:"+req.ExitReason, req.Timestamp)
+			if err := h.store.ClosePaperPositionWithReality(ctx, outbound.SourcePaperPositionID,
+				req.ExitPrice, req.PnL, "lvtrade_closed:"+req.ExitReason, req.Timestamp); err != nil {
+				h.log.Warn().Err(err).Msg("close paper position with reality failed")
+			}
 		}
 
 		conditions := map[string]any{
@@ -119,11 +127,17 @@ func (h *LVTradeCallbackHandler) applyCallback(ctx context.Context, req LVTradeC
 		if req.PnL > 0 {
 			outcome = "win"
 		}
-		_ = h.store.InsertPatternObservation(ctx, "lvtrade_trade", conditions, outcome, req.PnL)
-		_ = h.store.UpdateRiskStateWithTrade(ctx, req.Timestamp, req.PnL)
+		if err := h.store.InsertPatternObservation(ctx, "lvtrade_trade", conditions, outcome, req.PnL); err != nil {
+			h.log.Warn().Err(err).Msg("insert pattern observation failed")
+		}
+		if err := h.store.UpdateRiskStateWithTrade(ctx, req.Timestamp, req.PnL); err != nil {
+			h.log.Warn().Err(err).Msg("update risk state with trade failed")
+		}
 
 		if h.bus != nil {
-			_ = h.bus.Publish(ctx, eventbus.NewTradeClosedEvent(outbound.Symbol, req.PnL))
+			if err := h.bus.Publish(ctx, eventbus.NewTradeClosedEvent(outbound.Symbol, req.PnL)); err != nil {
+				h.log.Warn().Err(err).Msg("publish trade closed event failed")
+			}
 		}
 		return nil
 	default:
@@ -143,7 +157,7 @@ var (
 )
 
 func issueBridgeChallenge(action string) string {
-	n, _ := rand.Int(rand.Reader, big.NewInt(900000))
+	n, _ := rand.Int(rand.Reader, big.NewInt(900000)) // crypto/rand does not fail since Go 1.24
 	code := fmt.Sprintf("%06d", n.Int64()+100000)
 	bridgeChallengeMu.Lock()
 	bridgeChallenges[action] = bridgeChallenge{action: action, code: code, expiresAt: time.Now().UTC().Add(60 * time.Second)}
@@ -197,7 +211,7 @@ func (h *Handlers) PostBridgeEnable(c *fiber.Ctx) error {
 	var body struct {
 		Code string `json:"code"`
 	}
-	_ = c.BodyParser(&body)
+	_ = c.BodyParser(&body) // a missing or bad body has no code, which asks for a new confirmation code
 	if body.Code == "" {
 		code := issueBridgeChallenge("enable")
 		return c.JSON(fiber.Map{"confirm_required": true, "code": code, "expires_in_sec": 60})
@@ -233,7 +247,7 @@ func (h *Handlers) PostBridgeLive(c *fiber.Ctx) error {
 	var body struct {
 		Code string `json:"code"`
 	}
-	_ = c.BodyParser(&body)
+	_ = c.BodyParser(&body) // a missing or bad body has no code, which asks for a new confirmation code
 	if body.Code == "" {
 		code := issueBridgeChallenge("live")
 		return c.JSON(fiber.Map{"confirm_required": true, "code": code, "expires_in_sec": 60})

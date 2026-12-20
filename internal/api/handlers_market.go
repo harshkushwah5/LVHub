@@ -1,7 +1,6 @@
 package api
 
 import (
-	"strconv"
 	"strings"
 	"time"
 
@@ -48,7 +47,7 @@ func (h *Handlers) GetAnalyticsSR(c *fiber.Ctx) error {
 // GetBacktest handles GET /api/backtest/:strategy?days=60.
 func (h *Handlers) GetBacktest(c *fiber.Ctx) error {
 	strategy := c.Params("strategy")
-	days, _ := strconv.Atoi(c.Query("days", "60"))
+	days := c.QueryInt("days", 60)
 	if days <= 0 {
 		days = 60
 	}
@@ -64,7 +63,7 @@ func (h *Handlers) GetBacktest(c *fiber.Ctx) error {
 // GetRealtimeTicks handles GET /api/realtime/ticks/:symbol?limit=100.
 func (h *Handlers) GetRealtimeTicks(c *fiber.Ctx) error {
 	sym := strings.ToUpper(c.Params("symbol"))
-	limit, _ := strconv.Atoi(c.Query("limit", "100"))
+	limit := c.QueryInt("limit", 100)
 	if h.store == nil {
 		return c.JSON(fiber.Map{"symbol": sym, "ticks": []any{}})
 	}
@@ -78,7 +77,7 @@ func (h *Handlers) GetRealtimeTicks(c *fiber.Ctx) error {
 // GetRealtimeOIChanges handles GET /api/realtime/oi-changes/:symbol?hours=1.
 func (h *Handlers) GetRealtimeOIChanges(c *fiber.Ctx) error {
 	sym := strings.ToUpper(c.Params("symbol"))
-	hours, _ := strconv.Atoi(c.Query("hours", "1"))
+	hours := c.QueryInt("hours", 1)
 	if hours <= 0 {
 		hours = 1
 	}

@@ -147,14 +147,26 @@ func ComputeConfluence(symbol string, tf1m, tf5m, tf15m, tfDaily TFSnapshot) MTF
 // Analyze fetches 1m, 5m, 15m, and daily candles from Angel and stores multi_tf_analysis.
 func (a *MTFAnalyzer) Analyze(ctx context.Context, symbol, token string) (MTFResult, error) {
 	now := time.Now().UTC()
-	c1, _ := a.angel.GetHistoricalCandles(ctx, "NSE", symbol, token, "ONE_MINUTE", now.Add(-2*time.Hour), now)
-	c5, _ := a.angel.GetHistoricalCandles(ctx, "NSE", symbol, token, "FIVE_MINUTE", now.Add(-2*24*time.Hour), now)
-	c15, _ := a.angel.GetHistoricalCandles(ctx, "NSE", symbol, token, "FIFTEEN_MINUTE", now.Add(-5*24*time.Hour), now)
-	cd, _ := a.angel.GetHistoricalCandles(ctx, "NSE", symbol, token, "ONE_DAY", now.Add(-35*24*time.Hour), now)
+	c1, c1Err := a.angel.GetHistoricalCandles(ctx, "NSE", symbol, token, "ONE_MINUTE", now.Add(-2*time.Hour), now)
+	if c1Err != nil {
+		a.log.Warn().Err(c1Err).Msg("get historical candles failed")
+	}
+	c5, c5Err := a.angel.GetHistoricalCandles(ctx, "NSE", symbol, token, "FIVE_MINUTE", now.Add(-2*24*time.Hour), now)
+	if c5Err != nil {
+		a.log.Warn().Err(c5Err).Msg("get historical candles failed")
+	}
+	c15, c15Err := a.angel.GetHistoricalCandles(ctx, "NSE", symbol, token, "FIFTEEN_MINUTE", now.Add(-5*24*time.Hour), now)
+	if c15Err != nil {
+		a.log.Warn().Err(c15Err).Msg("get historical candles failed")
+	}
+	cd, cdErr := a.angel.GetHistoricalCandles(ctx, "NSE", symbol, token, "ONE_DAY", now.Add(-35*24*time.Hour), now)
+	if cdErr != nil {
+		a.log.Warn().Err(cdErr).Msg("get historical candles failed")
+	}
 
 	res := ComputeConfluence(symbol, AnalyzeTF(c1), AnalyzeTF(c5), AnalyzeTF(c15), AnalyzeTF(cd))
 	if a.store != nil {
-		_ = a.store.InsertMTFAnalysis(ctx, storage.MTFAnalysis{
+		if err := a.store.InsertMTFAnalysis(ctx, storage.MTFAnalysis{
 			Symbol:          symbol,
 			TF1m:            map[string]any{"trend": res.TF1m.Trend, "ema20": res.TF1m.EMA20, "rsi14": res.TF1m.RSI14},
 			TF5m:            map[string]any{"trend": res.TF5m.Trend, "ema20": res.TF5m.EMA20, "rsi14": res.TF5m.RSI14},
@@ -162,7 +174,9 @@ func (a *MTFAnalyzer) Analyze(ctx context.Context, symbol, token string) (MTFRes
 			TFDaily:         map[string]any{"trend": res.TFDaily.Trend, "ema20": res.TFDaily.EMA20, "rsi14": res.TFDaily.RSI14},
 			ConfluenceScore: res.Confluence,
 			Direction:       res.Direction,
-		})
+		}); err != nil {
+			a.log.Warn().Err(err).Msg("insert mtf analysis failed")
+		}
 	}
 	return res, nil
 }

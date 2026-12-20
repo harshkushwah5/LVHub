@@ -67,7 +67,7 @@ func (l *Logger) Record(ctx context.Context, action, actor, target string, detai
 	l.mu.Unlock()
 
 	if l.pool != nil {
-		raw, _ := json.Marshal(details)
+		raw, _ := json.Marshal(details) // plain data: Marshal cannot fail
 		_, err := l.pool.Exec(ctx,
 			`INSERT INTO audit_log (action, actor, target, details, result) VALUES ($1, $2, $3, $4, $5)`,
 			action, actor, target, raw, result,
@@ -102,7 +102,7 @@ func (l *Logger) Query(ctx context.Context, action string, since time.Time, limi
 			if err := rows.Scan(&e.ID, &e.Action, &e.Actor, &e.Target, &raw, &e.Result, &e.CreatedAt); err != nil {
 				return nil, err
 			}
-			_ = json.Unmarshal(raw, &e.Details)
+			_ = json.Unmarshal(raw, &e.Details) // a JSON column this service wrote; a bad value leaves the field empty
 			out = append(out, e)
 		}
 		return out, rows.Err()

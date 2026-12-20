@@ -7,6 +7,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/harshkushwah5/LVHub/internal/clients"
 	"github.com/harshkushwah5/LVHub/internal/config"
 	"github.com/harshkushwah5/LVHub/internal/storage"
@@ -245,7 +247,7 @@ func (a *StrategyTesterAgent) Run(ctx context.Context) (*AgentReport, error) {
 		}
 		results = append(results, m)
 		if a.store != nil {
-			_, _ = a.store.InsertStrategyResult(ctx, storage.StrategyResultRow{
+			if _, err := a.store.InsertStrategyResult(ctx, storage.StrategyResultRow{
 				StrategyName: m.StrategyName,
 				Symbol:       m.Symbol,
 				PnL:          m.TotalPnL,
@@ -255,7 +257,9 @@ func (a *StrategyTesterAgent) Run(ctx context.Context) (*AgentReport, error) {
 					"max_drawdown": m.MaxDrawdown,
 					"total_trades": m.TotalTrades,
 				},
-			})
+			}); err != nil {
+				log.Warn().Err(err).Msg("insert strategy result failed")
+			}
 		}
 	}
 	if len(results) == 0 {
@@ -296,9 +300,13 @@ func (a *StrategyTesterAgent) Run(ctx context.Context) (*AgentReport, error) {
 		Timestamp:  now,
 	}
 	if a.store != nil {
-		_, _ = a.store.InsertReport(ctx, a.Name(), rep.ReportType, rep.Symbol, rep.Data, rep.Confidence)
+		if _, err := a.store.InsertReport(ctx, a.Name(), rep.ReportType, rep.Symbol, rep.Data, rep.Confidence); err != nil {
+			log.Warn().Err(err).Msg("insert report failed")
+		}
 		for _, s := range sigs {
-			_, _ = a.store.InsertSignal(ctx, a.Name(), s.Type, s.Symbol, s.Direction, s.Strength, data)
+			if _, err := a.store.InsertSignal(ctx, a.Name(), s.Type, s.Symbol, s.Direction, s.Strength, data); err != nil {
+				log.Warn().Err(err).Msg("insert signal failed")
+			}
 		}
 	}
 	return rep, nil

@@ -22,7 +22,7 @@ func (b *Bot) cmdKillswitch(ctx context.Context, chatID int64, parts []string) s
 		if len(parts) >= 3 {
 			reason = strings.Join(parts[2:], " ")
 		}
-		n, _ := rand.Int(rand.Reader, big.NewInt(900000))
+		n, _ := rand.Int(rand.Reader, big.NewInt(900000)) // crypto/rand does not fail since Go 1.24
 		code := fmt.Sprintf("%06d", n.Int64()+100000)
 		b.mu.Lock()
 		b.challenges[chatID] = killswitchChallenge{
@@ -52,7 +52,9 @@ func (b *Bot) cmdKillswitch(ctx context.Context, chatID int64, parts []string) s
 			}
 			return "Invalid or expired confirmation code."
 		}
-		_ = b.store.UpsertRiskState(ctx, time.Now().UTC(), storage.RiskState{KillSwitchActive: false, KillSwitchReason: "telegram reset: " + ch.reason})
+		if err := b.store.UpsertRiskState(ctx, time.Now().UTC(), storage.RiskState{KillSwitchActive: false, KillSwitchReason: "telegram reset: " + ch.reason}); err != nil {
+			log.Warn().Err(err).Msg("upsert risk state failed")
+		}
 		log.Info().Int64("chat_id", chatID).Str("reason", ch.reason).Msg("kill switch reset confirmed")
 		if b.audit != nil {
 			b.audit.Record(ctx, "killswitch_reset", fmt.Sprintf("telegram:%d", chatID), "kill_switch", map[string]any{"reason": ch.reason}, "ok")

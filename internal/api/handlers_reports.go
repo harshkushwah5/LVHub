@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,7 +28,7 @@ func (h *Handlers) GetDailyReport(c *fiber.Ctx) error {
 
 // GetWeeklyReports handles GET /api/reports/weekly?limit=4.
 func (h *Handlers) GetWeeklyReports(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "4"))
+	limit := c.QueryInt("limit", 4)
 	if h.store == nil {
 		return c.JSON(fiber.Map{"reports": []any{}})
 	}
@@ -78,7 +77,7 @@ func (h *Handlers) ExportOptionsCSV(c *fiber.Ctx) error {
 func parseDateRange(c *fiber.Ctx) (time.Time, time.Time) {
 	var from, to time.Time
 	if f := c.Query("from"); f != "" {
-		from, _ = time.Parse("2006-01-02", f)
+		from, _ = time.Parse("2006-01-02", f) // a malformed date means no lower bound
 	}
 	if tStr := c.Query("to"); tStr != "" {
 		if t, err := time.Parse("2006-01-02", tStr); err == nil {

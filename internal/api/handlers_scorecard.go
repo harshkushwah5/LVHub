@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -14,7 +13,7 @@ func (h *Handlers) AttachScorecard(f func(ctx context.Context, days int) (any, e
 
 // GetScorecard handles GET /api/scorecard?days=30.
 func (h *Handlers) GetScorecard(c *fiber.Ctx) error {
-	days, _ := strconv.Atoi(c.Query("days", "30"))
+	days := c.QueryInt("days", 30)
 	if days <= 0 || days > 365 {
 		days = 30
 	}

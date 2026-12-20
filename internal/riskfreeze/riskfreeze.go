@@ -183,13 +183,13 @@ func Freeze(frozenPath, logPath string, effective Limits, mode, reason, build st
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return Change{}, err
 	}
-	line, _ := json.Marshal(ch)
+	line, _ := json.Marshal(ch) // plain data: Marshal cannot fail
 	lf, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return Change{}, err
 	}
 	if _, err := lf.Write(append(line, '\n')); err != nil {
-		_ = lf.Close()
+		_ = lf.Close() // the Write error is the one returned
 		return Change{}, err
 	}
 	if err := lf.Close(); err != nil {
@@ -199,7 +199,7 @@ func Freeze(frozenPath, logPath string, effective Limits, mode, reason, build st
 	if err := os.MkdirAll(filepath.Dir(frozenPath), 0o755); err != nil {
 		return Change{}, err
 	}
-	out, _ := json.MarshalIndent(Frozen{Limits: effective, ConsensusMode: mode, Date: at, Reason: reason, Build: build}, "", "  ")
+	out, _ := json.MarshalIndent(Frozen{Limits: effective, ConsensusMode: mode, Date: at, Reason: reason, Build: build}, "", "  ") // plain data: Marshal cannot fail
 	tmp := frozenPath + ".tmp"
 	if err := os.WriteFile(tmp, append(out, '\n'), 0o644); err != nil {
 		return Change{}, err

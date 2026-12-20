@@ -1,14 +1,12 @@
 package api
 
 import (
-	"strconv"
-
 	"github.com/gofiber/fiber/v2"
 )
 
 // GetLearningPatterns handles GET /api/learning/patterns?min_samples=10.
 func (h *Handlers) GetLearningPatterns(c *fiber.Ctx) error {
-	minSamples, _ := strconv.Atoi(c.Query("min_samples", "10"))
+	minSamples := c.QueryInt("min_samples", 10)
 	if h.tracker == nil {
 		return c.JSON(fiber.Map{"patterns": []any{}})
 	}

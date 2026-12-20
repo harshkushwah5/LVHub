@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/harshkushwah5/LVHub/internal/greeks"
 )
 
@@ -78,8 +80,14 @@ func (b *Bot) cmdLearn(ctx context.Context, chatID int64, parts []string) string
 	if b.tracker == nil || b.store == nil {
 		return "Learning data unavailable"
 	}
-	pats, _ := b.tracker.GetTopPatterns(ctx, 5)
-	abTests, _ := b.store.GetRunningTests(ctx)
+	pats, patsErr := b.tracker.GetTopPatterns(ctx, 5)
+	if patsErr != nil {
+		log.Warn().Err(patsErr).Msg("get top patterns failed")
+	}
+	abTests, abTestsErr := b.store.GetRunningTests(ctx)
+	if abTestsErr != nil {
+		log.Warn().Err(abTestsErr).Msg("get running tests failed")
+	}
 	top := "none"
 	if len(pats) > 0 {
 		top = fmt.Sprintf("%s (win=%.1f%%, n=%d)", pats[0].PatternType, pats[0].WinRate, pats[0].SampleCount)
@@ -159,7 +167,7 @@ func (b *Bot) cmdWatch(ctx context.Context, chatID int64, parts []string) string
 	if sub == "add" && len(parts) >= 3 {
 		sym := strings.ToUpper(parts[2])
 		var target, sl float64
-		for _, tok := range parts[3:] {
+		for _, tok := range parts[3:] { // a malformed target= or sl= reads as 0, which means "not set"
 			if strings.HasPrefix(tok, "target=") {
 				target, _ = strconv.ParseFloat(strings.TrimPrefix(tok, "target="), 64)
 			} else if strings.HasPrefix(tok, "sl=") {
@@ -206,7 +214,7 @@ func (b *Bot) cmdGreeks(ctx context.Context, chatID int64, parts []string) strin
 		sym = strings.ToUpper(parts[1])
 	}
 	if len(parts) >= 3 {
-		strike, _ = strconv.ParseFloat(parts[2], 64)
+		strike, _ = strconv.ParseFloat(parts[2], 64) // a malformed strike reads as 0: no Greeks are found and the reply says so
 	}
 	if len(parts) >= 4 {
 		optType = strings.ToUpper(parts[3])

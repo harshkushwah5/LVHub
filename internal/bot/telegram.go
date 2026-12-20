@@ -159,11 +159,15 @@ func (b *Bot) handleUpdate(ctx context.Context, upd clients.TelegramUpdate) {
 		if b.audit != nil {
 			b.audit.Record(ctx, "admin_auth_failure", fmt.Sprintf("telegram:%d", chatID), upd.Message.Text, nil, "denied")
 		}
-		_ = b.client.SendMessage(ctx, fmt.Sprintf("%d", chatID), "⛔ Admin-only command")
+		if err := b.client.SendMessage(ctx, fmt.Sprintf("%d", chatID), "⛔ Admin-only command"); err != nil {
+			log.Warn().Err(err).Msg("telegram send failed")
+		}
 		return
 	}
 	reply := b.HandleCommandForChat(ctx, chatID, upd.Message.Text)
-	_ = b.client.SendMessage(ctx, fmt.Sprintf("%d", chatID), reply)
+	if err := b.client.SendMessage(ctx, fmt.Sprintf("%d", chatID), reply); err != nil {
+		log.Warn().Err(err).Msg("telegram send failed")
+	}
 }
 
 func isDestructiveTelegramCmd(text string) bool {

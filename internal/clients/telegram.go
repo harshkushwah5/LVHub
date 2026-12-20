@@ -80,9 +80,9 @@ func (c *TelegramClient) SendMessageWithKeyboard(ctx context.Context, chatID, te
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() // response already read: nothing to do if Close fails
 	if resp.StatusCode >= 400 {
-		b, _ := io.ReadAll(resp.Body)
+		b, _ := io.ReadAll(resp.Body) // best effort: only used in the error text
 		return fmt.Errorf("telegram sendMessage HTTP %d: %s", resp.StatusCode, string(b))
 	}
 	return nil
@@ -102,7 +102,7 @@ func (c *TelegramClient) GetUpdates(ctx context.Context, offset int64) ([]Telegr
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() // response already read: nothing to do if Close fails
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err

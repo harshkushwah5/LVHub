@@ -94,7 +94,9 @@ func (r DailyReport) Text() string {
 func (so *SelfOptimizer) RunDailyCycle(ctx context.Context) error {
 	rep := so.Review(ctx)
 	if so.tg != nil && so.chatID != "" {
-		_ = so.tg.SendMessage(ctx, so.chatID, rep.Text())
+		if err := so.tg.SendMessage(ctx, so.chatID, rep.Text()); err != nil {
+			so.log.Warn().Err(err).Msg("telegram send failed")
+		}
 	}
 	return nil
 }
@@ -114,11 +116,15 @@ func (so *SelfOptimizer) Review(ctx context.Context) DailyReport {
 				outcome = "win"
 			}
 			if so.tracker != nil {
-				_ = so.tracker.RecordTrade(ctx, TradeResult{Strategy: strat, Symbol: p.Symbol, Timeframe: "5m", Outcome: outcome, PnL: p.RealizedPnL})
+				if err := so.tracker.RecordTrade(ctx, TradeResult{Strategy: strat, Symbol: p.Symbol, Timeframe: "5m", Outcome: outcome, PnL: p.RealizedPnL}); err != nil {
+					so.log.Warn().Err(err).Msg("record trade failed")
+				}
 			}
 			if so.tuner != nil {
 				if active, aErr := so.tuner.GetActiveConfig(ctx, strat); aErr == nil && active != nil {
-					_ = so.tuner.RecordResult(ctx, strat, active.ID, p.RealizedPnL > 0, p.RealizedPnL)
+					if err := so.tuner.RecordResult(ctx, strat, active.ID, p.RealizedPnL > 0, p.RealizedPnL); err != nil {
+						so.log.Warn().Err(err).Msg("record result failed")
+					}
 				}
 			}
 			rep.PositionsLearned++
@@ -127,23 +133,38 @@ func (so *SelfOptimizer) Review(ctx context.Context) DailyReport {
 
 	rep.TopPattern = "none yet"
 	if so.tracker != nil {
-		if top, _ := so.tracker.GetTopPatterns(ctx, 5); len(top) > 0 {
+		top, topErr := so.tracker.GetTopPatterns(ctx, 5)
+		if topErr != nil {
+			so.log.Warn().Err(topErr).Msg("get top patterns failed")
+		}
+		if len(top) > 0 {
 			rep.TopPattern = fmt.Sprintf("%s (win rate: %.1f%%, %d samples)", top[0].PatternType, top[0].WinRate, top[0].SampleCount)
 		}
 	}
 
 	if so.tuner != nil {
 		for _, strat := range []string{"orb", "vwap_bounce", "ma_crossover"} {
-			if best, _ := so.tuner.ProposePromotion(ctx, strat, 30); best != nil {
+			best, bestErr := so.tuner.ProposePromotion(ctx, strat, 30)
+			if bestErr != nil {
+				so.log.Warn().Err(bestErr).Str("strategy", strat).Msg("propose promotion failed")
+			}
+			if best != nil {
 				rep.ParamProposals = append(rep.ParamProposals, fmt.Sprintf("%s: promote config #%d", strat, best.ID))
 			}
 		}
 	}
 
 	if so.store != nil && so.tester != nil {
-		running, _ := so.store.GetRunningTests(ctx)
+		running, runningErr := so.store.GetRunningTests(ctx)
+		if runningErr != nil {
+			so.log.Warn().Err(runningErr).Msg("get running tests failed")
+		}
 		for _, t := range running {
-			if what, _ := so.tester.ProposeConclusion(ctx, t.ID); what != "" {
+			what, whatErr := so.tester.ProposeConclusion(ctx, t.ID)
+			if whatErr != nil {
+				so.log.Warn().Err(whatErr).Int("test_id", t.ID).Msg("propose conclusion failed")
+			}
+			if what != "" {
 				rep.ABProposals = append(rep.ABProposals, fmt.Sprintf("%s: %s", t.TestName, what))
 			}
 		}

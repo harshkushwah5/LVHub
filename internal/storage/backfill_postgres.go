@@ -123,7 +123,7 @@ func (s *Store) BulkInsertHistoricalCandles(ctx context.Context, symbol, timefra
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback(ctx)
+	defer tx.Rollback(ctx) // Rollback after Commit is a no-op
 
 	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE tmp_hcandles (LIKE historical_candles INCLUDING DEFAULTS) ON COMMIT DROP`); err != nil {
 		return 0, err
@@ -163,7 +163,7 @@ func (s *Store) BulkInsertHistoricalOptionEOD(ctx context.Context, optRows []His
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback(ctx)
+	defer tx.Rollback(ctx) // Rollback after Commit is a no-op
 
 	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE tmp_hopt (LIKE historical_option_eod INCLUDING DEFAULTS) ON COMMIT DROP`); err != nil {
 		return 0, err
@@ -363,7 +363,7 @@ func (s *Store) BulkInsertHistoricalCandlesWithSource(ctx context.Context, candl
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback(ctx)
+	defer tx.Rollback(ctx) // Rollback after Commit is a no-op
 
 	_, err = tx.Exec(ctx, `CREATE TEMP TABLE _staging_candles (
 		symbol VARCHAR(20), timeframe VARCHAR(20), bar_time TIMESTAMPTZ,

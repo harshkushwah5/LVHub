@@ -159,8 +159,12 @@ func (rm *Manager) KellyPositionValue(strategyName string) float64 {
 // CalculatePositionSize returns trade quantity based on quarter-Kelly sizing and drawdown scaling.
 // Not used for paper entries; see KellyPositionValue.
 func (rm *Manager) CalculatePositionSize(ctx context.Context, strategyName string, entryPrice, stopLoss float64) (int, error) {
-	if active, reason, _ := rm.CheckKillSwitch(ctx); active {
-		return 0, fmt.Errorf("kill switch active: %s", reason)
+	killActive, killReason, killErr := rm.CheckKillSwitch(ctx)
+	if killErr != nil {
+		rm.log.Warn().Err(killErr).Msg("check kill switch failed")
+	}
+	if killActive {
+		return 0, fmt.Errorf("kill switch active: %s", killReason)
 	}
 	if entryPrice <= 0 {
 		return 0, fmt.Errorf("invalid entry price")
@@ -222,7 +226,9 @@ func (rm *Manager) UpdateDailyState(ctx context.Context, res TradeOutcome) error
 	rm.mu.Unlock()
 
 	if trigReason != "" && bus != nil {
-		_ = bus.Publish(ctx, eventbus.NewKillSwitchEvent(trigReason))
+		if err := bus.Publish(ctx, eventbus.NewKillSwitchEvent(trigReason)); err != nil {
+			rm.log.Warn().Err(err).Msg("publish kill switch event failed")
+		}
 	}
 	if store != nil {
 		return store.UpsertRiskState(ctx, time.Now().UTC(), st)

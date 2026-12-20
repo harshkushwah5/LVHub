@@ -122,7 +122,7 @@ func ReadApproval(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer fh.Close()
+	defer fh.Close() // opened for reading: nothing to recover from Close
 	sc := bufio.NewScanner(fh)
 	for sc.Scan() {
 		if approvalRe.MatchString(sc.Text()) {
@@ -168,7 +168,7 @@ type Session struct {
 }
 
 func dayBounds(day string) (time.Time, time.Time, time.Time) {
-	d, _ := time.ParseInLocation("2006-01-02", day, ist)
+	d, _ := time.ParseInLocation("2006-01-02", day, ist) // day is formatted by this package as 2006-01-02
 	return d, d.Add(9 * time.Hour), d.Add(15*time.Hour + 45*time.Minute)
 }
 
@@ -535,6 +535,7 @@ func Write(w io.Writer, rows []Row, asJSON bool, now time.Time) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(map[string]any{"generated_at": now.UTC().Format(time.RFC3339), "met": CountMet(rows), "decisions": rows})
 	}
+	// A failing writer fails every write, so the last write's error, returned below, reports it.
 	fmt.Fprintf(w, "LVHub pending decisions, %s IST (stored data only; nothing is switched)\n\n", now.In(ist).Format("2006-01-02 15:04"))
 	for _, r := range rows {
 		fmt.Fprintf(w, "%-30s %s\n", r.Decision, r.Status)

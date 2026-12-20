@@ -78,7 +78,7 @@ func (h *Handlers) SSEHandler(c *fiber.Ctx) error {
 		hb := time.NewTicker(30 * time.Second)
 		defer hb.Stop()
 
-		_, _ = fmt.Fprint(w, ": connected\n\n")
+		_, _ = fmt.Fprint(w, ": connected\n\n") // a failed write fails the Flush below, which ends the stream
 		if err := w.Flush(); err != nil {
 			return
 		}
@@ -86,13 +86,13 @@ func (h *Handlers) SSEHandler(c *fiber.Ctx) error {
 		for {
 			select {
 			case ev := <-merged:
-				raw, _ := json.Marshal(ev)
-				_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, string(raw))
+				raw, _ := json.Marshal(ev)                                             // plain data: Marshal cannot fail
+				_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, string(raw)) // a failed write fails the Flush below, which ends the stream
 				if err := w.Flush(); err != nil {
 					return
 				}
 			case <-hb.C:
-				_, _ = fmt.Fprint(w, ": heartbeat\n\n")
+				_, _ = fmt.Fprint(w, ": heartbeat\n\n") // a failed write fails the Flush below, which ends the stream
 				if err := w.Flush(); err != nil {
 					return
 				}

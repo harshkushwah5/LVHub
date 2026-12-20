@@ -99,7 +99,9 @@ func (i *LVTradeImporter) importHistoryCSVs(ctx context.Context) ImportStats {
 		}
 
 		if i.store != nil {
-			_ = i.store.RecordLVTradeImport(ctx, "candles_csv", path, fileStats.RowsRead, fileStats.RowsInserted, fileStats.RowsSkipped, errToStatus(err), errToString(err))
+			if err := i.store.RecordLVTradeImport(ctx, "candles_csv", path, fileStats.RowsRead, fileStats.RowsInserted, fileStats.RowsSkipped, errToStatus(err), errToString(err)); err != nil {
+				i.log.Warn().Err(err).Msg("record lvtrade import failed")
+			}
 		}
 	}
 	return stats
@@ -111,7 +113,7 @@ func (i *LVTradeImporter) importOneCSV(ctx context.Context, path, symbol, timefr
 	if err != nil {
 		return stats, err
 	}
-	defer f.Close()
+	defer f.Close() // opened for reading: nothing to recover from Close
 
 	r := csv.NewReader(f)
 	header, err := r.Read()
@@ -186,6 +188,7 @@ func parseCandleRow(row []string, idx map[string]int, symbol, timeframe string) 
 			}
 		}
 	}
+	// A malformed price reads as 0 and the row is rejected just below; a malformed volume reads as 0.
 	openPx, _ := strconv.ParseFloat(strings.TrimSpace(row[idx["open"]]), 64)
 	highPx, _ := strconv.ParseFloat(strings.TrimSpace(row[idx["high"]]), 64)
 	lowPx, _ := strconv.ParseFloat(strings.TrimSpace(row[idx["low"]]), 64)
@@ -221,7 +224,7 @@ func (i *LVTradeImporter) importShadowLearningCandles(ctx context.Context) Impor
 		stats.Errors = append(stats.Errors, err.Error())
 		return stats
 	}
-	defer db.Close()
+	defer db.Close() // opened for reading: nothing to recover from Close
 
 	cols, err := discoverColumns(db, "learning_candles")
 	if err != nil {
@@ -249,7 +252,7 @@ func (i *LVTradeImporter) importShadowLearningCandles(ctx context.Context) Impor
 		stats.Errors = append(stats.Errors, err.Error())
 		return stats
 	}
-	defer rows.Close()
+	defer rows.Close() // read-only rows: nothing to recover from Close
 
 	batch := make([]storage.HistoricalCandle, 0, 1000)
 	flush := func() {
@@ -295,7 +298,9 @@ func (i *LVTradeImporter) importShadowLearningCandles(ctx context.Context) Impor
 	flush()
 
 	if i.store != nil {
-		_ = i.store.RecordLVTradeImport(ctx, "shadow_candles", dbPath, stats.RowsRead, stats.RowsInserted, stats.RowsSkipped, "ok", "")
+		if err := i.store.RecordLVTradeImport(ctx, "shadow_candles", dbPath, stats.RowsRead, stats.RowsInserted, stats.RowsSkipped, "ok", ""); err != nil {
+			i.log.Warn().Err(err).Msg("record lvtrade import failed")
+		}
 	}
 	return stats
 }
@@ -308,7 +313,7 @@ func (i *LVTradeImporter) importFIIDIICSV(ctx context.Context) ImportStats {
 		stats.Errors = append(stats.Errors, err.Error())
 		return stats
 	}
-	defer f.Close()
+	defer f.Close() // opened for reading: nothing to recover from Close
 
 	r := csv.NewReader(f)
 	header, err := r.Read()
@@ -348,6 +353,7 @@ func (i *LVTradeImporter) importFIIDIICSV(ctx context.Context) ImportStats {
 			}
 		}
 		category := strings.TrimSpace(row[idx["category"]])
+		// An empty value cell (the CSV has some) reads as 0.
 		buy, _ := strconv.ParseFloat(strings.TrimSpace(row[idx["buyvalue"]]), 64)
 		sell, _ := strconv.ParseFloat(strings.TrimSpace(row[idx["sellvalue"]]), 64)
 		net, _ := strconv.ParseFloat(strings.TrimSpace(row[idx["netvalue"]]), 64)
@@ -377,7 +383,9 @@ func (i *LVTradeImporter) importFIIDIICSV(ctx context.Context) ImportStats {
 	}
 
 	if i.store != nil {
-		_ = i.store.RecordLVTradeImport(ctx, "fii_dii", path, stats.RowsRead, stats.RowsInserted, stats.RowsSkipped, "ok", "")
+		if err := i.store.RecordLVTradeImport(ctx, "fii_dii", path, stats.RowsRead, stats.RowsInserted, stats.RowsSkipped, "ok", ""); err != nil {
+			i.log.Warn().Err(err).Msg("record lvtrade import failed")
+		}
 	}
 	return stats
 }
@@ -394,7 +402,7 @@ func (i *LVTradeImporter) importOptionObservations(ctx context.Context) ImportSt
 		stats.Errors = append(stats.Errors, err.Error())
 		return stats
 	}
-	defer db.Close()
+	defer db.Close() // opened for reading: nothing to recover from Close
 
 	cols, err := discoverColumns(db, "option_observations")
 	if err != nil {
@@ -411,7 +419,9 @@ func (i *LVTradeImporter) importOptionObservations(ctx context.Context) ImportSt
 	if strikeCol == "" || expiryCol == "" || typeCol == "" || priceCol == "" || tsCol == "" {
 		stats.Errors = append(stats.Errors, "option_observations schema lacks required columns — skipping import")
 		if i.store != nil {
-			_ = i.store.RecordLVTradeImport(ctx, "option_obs", dbPath, 0, 0, 0, "partial", "schema unclear")
+			if err := i.store.RecordLVTradeImport(ctx, "option_obs", dbPath, 0, 0, 0, "partial", "schema unclear"); err != nil {
+				i.log.Warn().Err(err).Msg("record lvtrade import failed")
+			}
 		}
 		return stats
 	}
@@ -423,7 +433,7 @@ func (i *LVTradeImporter) importOptionObservations(ctx context.Context) ImportSt
 		stats.Errors = append(stats.Errors, err.Error())
 		return stats
 	}
-	defer rows.Close()
+	defer rows.Close() // read-only rows: nothing to recover from Close
 
 	var batch []storage.HistoricalOptionEOD
 	for rows.Next() {
@@ -462,7 +472,9 @@ func (i *LVTradeImporter) importOptionObservations(ctx context.Context) ImportSt
 	}
 
 	if i.store != nil {
-		_ = i.store.RecordLVTradeImport(ctx, "option_obs", dbPath, stats.RowsRead, stats.RowsInserted, stats.RowsSkipped, "ok", "")
+		if err := i.store.RecordLVTradeImport(ctx, "option_obs", dbPath, stats.RowsRead, stats.RowsInserted, stats.RowsSkipped, "ok", ""); err != nil {
+			i.log.Warn().Err(err).Msg("record lvtrade import failed")
+		}
 	}
 	return stats
 }
@@ -472,7 +484,7 @@ func discoverColumns(db *sql.DB, table string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer rows.Close() // read-only rows: nothing to recover from Close
 	var cols []string
 	for rows.Next() {
 		var cid int

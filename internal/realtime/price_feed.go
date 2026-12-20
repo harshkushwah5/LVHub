@@ -115,14 +115,20 @@ func (pf *PriceFeed) PollOnce(ctx context.Context) {
 			continue
 		}
 		if pf.store != nil {
-			_ = pf.store.InsertPriceTick(ctx, spec.Symbol, q.LTP, 0, 0, 0)
+			if err := pf.store.InsertPriceTick(ctx, spec.Symbol, q.LTP, 0, 0, 0); err != nil {
+				pf.log.Warn().Err(err).Msg("insert price tick failed")
+			}
 		}
 		ev := eventbus.NewPriceTickEvent(spec.Symbol, q.LTP, 0)
 		if pf.bus != nil {
-			_ = pf.bus.Publish(ctx, ev)
+			if err := pf.bus.Publish(ctx, ev); err != nil {
+				pf.log.Warn().Err(err).Msg("publish price tick event failed")
+			}
 		}
 		if pf.pgBus != nil {
-			_ = pf.pgBus.Publish(ctx, string(eventbus.EventPriceTick), ev.Payload)
+			if err := pf.pgBus.Publish(ctx, string(eventbus.EventPriceTick), ev.Payload); err != nil {
+				pf.log.Warn().Err(err).Msg("publish price tick to postgres failed")
+			}
 		}
 	}
 }

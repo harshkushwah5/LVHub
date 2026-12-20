@@ -43,23 +43,23 @@ func main() {
 	case "serve", "run", "migrate", "backfill":
 		if subcmd != "backfill" {
 			fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
-			_ = fs.Parse(os.Args[2:])
+			_ = fs.Parse(os.Args[2:]) // ExitOnError: Parse exits on a bad flag
 		}
 	case "scorecard":
 		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
 		fs.IntVar(&scorecardDays, "days", 30, "days of predictions to score")
-		_ = fs.Parse(os.Args[2:])
+		_ = fs.Parse(os.Args[2:]) // ExitOnError: Parse exits on a bad flag
 	case "decisions-status":
 		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
 		fs.BoolVar(&decisionsJSON, "json", false, "print JSON")
-		_ = fs.Parse(os.Args[2:])
+		_ = fs.Parse(os.Args[2:]) // ExitOnError: Parse exits on a bad flag
 	case "export-options":
 		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
 		fs.StringVar(&exportSymbol, "symbol", "NIFTY", "NIFTY or BANKNIFTY")
 		fs.StringVar(&exportFrom, "from", "", "first IST date, YYYY-MM-DD")
 		fs.StringVar(&exportTo, "to", "", "last IST date, YYYY-MM-DD (inclusive)")
 		fs.StringVar(&exportOut, "out", "", "CSV file to write")
-		_ = fs.Parse(os.Args[2:])
+		_ = fs.Parse(os.Args[2:]) // ExitOnError: Parse exits on a bad flag
 		if exportFrom == "" || exportTo == "" || exportOut == "" {
 			fmt.Println("export-options needs --from, --to and --out")
 			os.Exit(1)
@@ -68,7 +68,7 @@ func main() {
 		fs := flag.NewFlagSet(subcmd, flag.ExitOnError)
 		fs.StringVar(&freezeReason, "reason", "", "why the risk limits are being frozen (required)")
 		fs.BoolVar(&allowLooser, "allow-looser-risk", false, "accept a limit higher than the current freeze")
-		_ = fs.Parse(os.Args[2:])
+		_ = fs.Parse(os.Args[2:]) // ExitOnError: Parse exits on a bad flag
 	default:
 		fmt.Println(usage)
 		os.Exit(1)

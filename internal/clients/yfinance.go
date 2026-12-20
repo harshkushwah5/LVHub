@@ -53,7 +53,7 @@ func (y *YahooClient) GetQuote(ctx context.Context, symbol, token string) (*Quot
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() // response already read: nothing to do if Close fails
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("yahoo HTTP %d", resp.StatusCode)
 	}
@@ -105,7 +105,7 @@ func (y *YahooClient) GetDailyCandles(ctx context.Context, symbol string) ([]Can
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() // response already read: nothing to do if Close fails
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("yahoo HTTP %d", resp.StatusCode)
 	}

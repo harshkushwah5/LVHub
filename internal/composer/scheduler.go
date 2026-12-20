@@ -59,13 +59,19 @@ func (s *AutoScheduler) DailyRun(ctx context.Context) error {
 	}
 
 	wStart, wEnd := weekBounds(time.Now().UTC())
-	weekCount, _ := s.store.CountGenerationsInRange(ctx, wStart, wEnd)
+	weekCount, weekCountErr := s.store.CountGenerationsInRange(ctx, wStart, wEnd)
+	if weekCountErr != nil {
+		s.log.Warn().Err(weekCountErr).Msg("count generations in range failed")
+	}
 	if weekCount >= s.genetic.maxPerWeek {
 		s.log.Info().Int("count", weekCount).Msg("weekly generation budget reached")
 		return nil
 	}
 
-	leaderboard, _ := s.store.GetStrategyLeaderboard(ctx, time.Now().UTC().AddDate(0, 0, -30), 20)
+	leaderboard, leaderboardErr := s.store.GetStrategyLeaderboard(ctx, time.Now().UTC().AddDate(0, 0, -30), 20)
+	if leaderboardErr != nil {
+		s.log.Warn().Err(leaderboardErr).Msg("get strategy leaderboard failed")
+	}
 	if len(leaderboard) < 2 {
 		return nil
 	}
@@ -85,16 +91,25 @@ func (s *AutoScheduler) WeeklyRun(ctx context.Context) error {
 		return nil
 	}
 
-	retired, _ := s.retireLongTermLosers(ctx)
+	retired, retiredErr := s.retireLongTermLosers(ctx)
+	if retiredErr != nil {
+		s.log.Warn().Err(retiredErr).Msg("retire long term losers failed")
+	}
 	s.log.Info().Int("retired", retired).Msg("weekly cleanup done")
 
-	leaderboard, _ := s.store.GetStrategyLeaderboard(ctx, time.Now().UTC().AddDate(0, 0, -30), 20)
+	leaderboard, leaderboardErr := s.store.GetStrategyLeaderboard(ctx, time.Now().UTC().AddDate(0, 0, -30), 20)
+	if leaderboardErr != nil {
+		s.log.Warn().Err(leaderboardErr).Msg("get strategy leaderboard failed")
+	}
 	if len(leaderboard) < 2 {
 		return nil
 	}
 
 	wStart, wEnd := weekBounds(time.Now().UTC())
-	weekCount, _ := s.store.CountGenerationsInRange(ctx, wStart, wEnd)
+	weekCount, weekCountErr := s.store.CountGenerationsInRange(ctx, wStart, wEnd)
+	if weekCountErr != nil {
+		s.log.Warn().Err(weekCountErr).Msg("count generations in range failed")
+	}
 
 	gen := storage.ComposerGeneration{Trigger: "weekly"}
 	target := 5 + rand.Intn(6)
@@ -168,7 +183,10 @@ func (s *AutoScheduler) createOneChild(ctx context.Context, leaderboard []storag
 	}
 
 	if s.genetic.similarity != nil {
-		isDup, matchID, sim, _ := s.genetic.similarity.CheckDuplicate(ctx, child)
+		isDup, matchID, sim, isDupErr := s.genetic.similarity.CheckDuplicate(ctx, child)
+		if isDupErr != nil {
+			s.log.Warn().Err(isDupErr).Msg("check duplicate failed")
+		}
 		if isDup {
 			s.log.Info().Int("matches", matchID).Float64("similarity", sim).Str("name", child.Name).Msg("child rejected as duplicate")
 			gen.ChildrenRejectedDup++
@@ -176,7 +194,10 @@ func (s *AutoScheduler) createOneChild(ctx context.Context, leaderboard []storag
 		}
 	}
 
-	perParent, _ := s.store.CountChildrenFromParentInRange(ctx, parentID, time.Now().UTC().AddDate(0, 0, -7), time.Now().UTC())
+	perParent, perParentErr := s.store.CountChildrenFromParentInRange(ctx, parentID, time.Now().UTC().AddDate(0, 0, -7), time.Now().UTC())
+	if perParentErr != nil {
+		s.log.Warn().Err(perParentErr).Msg("count children from parent in range failed")
+	}
 	if perParent >= s.genetic.maxPerParent {
 		return nil
 	}
@@ -187,7 +208,10 @@ func (s *AutoScheduler) createOneChild(ctx context.Context, leaderboard []storag
 		return nil
 	}
 	gen.ChildrenCreated++
-	res, _ := s.store.GetStrategyByID(ctx, id)
+	res, resErr := s.store.GetStrategyByID(ctx, id)
+	if resErr != nil {
+		s.log.Warn().Err(resErr).Msg("get strategy by id failed")
+	}
 	return res
 }
 

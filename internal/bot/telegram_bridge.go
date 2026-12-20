@@ -31,7 +31,7 @@ func (b *Bot) cmdBridgeEnable(ctx context.Context, chatID int64, parts []string)
 	if b.lvBridge == nil {
 		return "Bridge unavailable"
 	}
-	n, _ := rand.Int(rand.Reader, big.NewInt(900000))
+	n, _ := rand.Int(rand.Reader, big.NewInt(900000)) // crypto/rand does not fail since Go 1.24
 	code := fmt.Sprintf("%06d", n.Int64()+100000)
 	b.mu.Lock()
 	b.bridgeChallenges[chatID] = killswitchChallenge{code: code, reason: "enable", expiresAt: time.Now().UTC().Add(60 * time.Second)}
@@ -44,7 +44,7 @@ func (b *Bot) cmdBridgeLive(ctx context.Context, chatID int64, parts []string) s
 	if b.lvBridge == nil {
 		return "Bridge unavailable"
 	}
-	n, _ := rand.Int(rand.Reader, big.NewInt(900000))
+	n, _ := rand.Int(rand.Reader, big.NewInt(900000)) // crypto/rand does not fail since Go 1.24
 	code := fmt.Sprintf("%06d", n.Int64()+100000)
 	b.mu.Lock()
 	b.bridgeChallenges[chatID] = killswitchChallenge{code: code, reason: "live", expiresAt: time.Now().UTC().Add(60 * time.Second)}

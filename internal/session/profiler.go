@@ -64,7 +64,9 @@ func (sp *SessionProfiler) AggregateToday(ctx context.Context) error {
 		return nil
 	}
 	for _, name := range []string{"opening", "morning", "midday", "afternoon", "closing"} {
-		_ = sp.RecordSession(ctx, SessionObservation{SessionName: name})
+		if err := sp.RecordSession(ctx, SessionObservation{SessionName: name}); err != nil {
+			sp.log.Warn().Err(err).Msg("record session failed")
+		}
 	}
 	return nil
 }

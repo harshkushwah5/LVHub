@@ -85,7 +85,7 @@ func (c *Composer) EvaluateAll(ctx context.Context, state MarketState) ([]FiredS
 	}
 
 	var fired []FiredSignal
-	stateJSON, _ := json.Marshal(state.Values)
+	stateJSON, _ := json.Marshal(state.Values) // plain data: Marshal cannot fail
 
 	for _, strat := range strategies {
 		var spec StrategySpec
@@ -94,7 +94,9 @@ func (c *Composer) EvaluateAll(ctx context.Context, state MarketState) ([]FiredS
 			continue
 		}
 		res := c.eval.Evaluate(spec, state)
-		_ = c.store.RecordEvaluation(ctx, strat.ID, state.Symbol, stateJSON, res.Fired, res.Direction, res.Confidence)
+		if err := c.store.RecordEvaluation(ctx, strat.ID, state.Symbol, stateJSON, res.Fired, res.Direction, res.Confidence); err != nil {
+			c.log.Warn().Err(err).Msg("record evaluation failed")
+		}
 		if res.Fired {
 			fired = append(fired, FiredSignal{
 				StrategyID: strat.ID,

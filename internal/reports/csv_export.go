@@ -28,7 +28,7 @@ func ExportTrades(ctx context.Context, store *storage.Store, from, to time.Time,
 		if (!from.IsZero() && r.TestedAt.Before(from)) || (!to.IsZero() && r.TestedAt.After(to)) {
 			continue
 		}
-		_ = cw.Write([]string{
+		if err := cw.Write([]string{
 			fmt.Sprintf("%d", r.ID),
 			r.StrategyName,
 			r.Symbol,
@@ -36,7 +36,9 @@ func ExportTrades(ctx context.Context, store *storage.Store, from, to time.Time,
 			fmt.Sprintf("%.2f", r.ExitPrice),
 			fmt.Sprintf("%.2f", r.PnL),
 			r.TestedAt.Format(time.RFC3339),
-		})
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -59,7 +61,7 @@ func ExportSignals(ctx context.Context, store *storage.Store, from, to time.Time
 		if (!from.IsZero() && r.CreatedAt.Before(from)) || (!to.IsZero() && r.CreatedAt.After(to)) {
 			continue
 		}
-		_ = cw.Write([]string{
+		if err := cw.Write([]string{
 			fmt.Sprintf("%d", r.ID),
 			r.AgentName,
 			r.SignalType,
@@ -67,7 +69,9 @@ func ExportSignals(ctx context.Context, store *storage.Store, from, to time.Time
 			r.Direction,
 			fmt.Sprintf("%.3f", r.Strength),
 			r.CreatedAt.Format(time.RFC3339),
-		})
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }

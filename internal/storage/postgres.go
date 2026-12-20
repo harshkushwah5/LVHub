@@ -151,7 +151,7 @@ func RunMigrations(databaseURL, migrationsDir string) error {
 	if err != nil {
 		return fmt.Errorf("init migrate: %w", err)
 	}
-	defer func() { _, _ = m.Close() }()
+	defer func() { _, _ = m.Close() }() // migrations have run: a Close error changes nothing
 
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("run migrations up: %w", err)
@@ -198,7 +198,7 @@ func (s *Store) GetLatestReports(ctx context.Context, limit int) ([]ResearchRepo
 		if err := rows.Scan(&r.ID, &r.AgentName, &r.ReportType, &r.Symbol, &raw, &r.Confidence, &r.CreatedAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(raw, &r.Data)
+		_ = json.Unmarshal(raw, &r.Data) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -227,7 +227,7 @@ func (s *Store) GetReportsByAgent(ctx context.Context, agentName string, limit i
 		if err := rows.Scan(&r.ID, &r.AgentName, &r.ReportType, &r.Symbol, &raw, &r.Confidence, &r.CreatedAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(raw, &r.Data)
+		_ = json.Unmarshal(raw, &r.Data) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -282,7 +282,7 @@ func scanSignals(rows interface {
 		if err := rows.Scan(&r.ID, &r.AgentName, &r.SignalType, &r.Symbol, &r.Direction, &r.Strength, &raw, &r.CreatedAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(raw, &r.Metadata)
+		_ = json.Unmarshal(raw, &r.Metadata) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -466,7 +466,7 @@ func (s *Store) GetStrategyPerformance(ctx context.Context, limit int) ([]Strate
 		if err := rows.Scan(&r.ID, &r.StrategyName, &r.Symbol, &r.EntryPrice, &r.ExitPrice, &r.PnL, &raw, &r.TestedAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(raw, &r.Result)
+		_ = json.Unmarshal(raw, &r.Result) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, r)
 	}
 	return out, rows.Err()

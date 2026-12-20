@@ -30,8 +30,8 @@ type WeeklyReport struct {
 
 // InsertDailyReport inserts or updates a daily_reports row.
 func (s *Store) InsertDailyReport(ctx context.Context, date time.Time, summary map[string]any, trades []any, pnl float64) error {
-	sRaw, _ := json.Marshal(summary)
-	tRaw, _ := json.Marshal(trades)
+	sRaw, _ := json.Marshal(summary) // plain data: Marshal cannot fail
+	tRaw, _ := json.Marshal(trades)  // plain data: Marshal cannot fail
 	_, err := s.Pool.Exec(ctx,
 		`INSERT INTO daily_reports (report_date, summary, trades_data, pnl)
 		 VALUES ($1, $2::jsonb, $3::jsonb, $4)
@@ -43,7 +43,7 @@ func (s *Store) InsertDailyReport(ctx context.Context, date time.Time, summary m
 
 // InsertWeeklyReport stores a weekly_reports row.
 func (s *Store) InsertWeeklyReport(ctx context.Context, weekStart, weekEnd time.Time, summary map[string]any, pnl float64, bestStrat, worstStrat string) error {
-	sRaw, _ := json.Marshal(summary)
+	sRaw, _ := json.Marshal(summary) // plain data: Marshal cannot fail
 	_, err := s.Pool.Exec(ctx,
 		`INSERT INTO weekly_reports (week_start, week_end, summary, pnl, best_strategy, worst_strategy)
 		 VALUES ($1, $2, $3::jsonb, $4, $5, $6)`,
@@ -61,8 +61,8 @@ func (s *Store) GetDailyReport(ctx context.Context, date time.Time) (*DailyRepor
 	if err != nil {
 		return nil, err
 	}
-	_ = json.Unmarshal(sRaw, &dr.Summary)
-	_ = json.Unmarshal(tRaw, &dr.TradesData)
+	_ = json.Unmarshal(sRaw, &dr.Summary)    // a JSON column this service wrote; a bad value leaves the field empty
+	_ = json.Unmarshal(tRaw, &dr.TradesData) // a JSON column this service wrote; a bad value leaves the field empty
 	return &dr, nil
 }
 
@@ -83,7 +83,7 @@ func (s *Store) GetWeeklyReports(ctx context.Context, limit int) ([]WeeklyReport
 		if err := rows.Scan(&w.ID, &w.WeekStart, &w.WeekEnd, &sRaw, &w.PnL, &w.BestStrategy, &w.WorstStrategy, &w.GeneratedAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(sRaw, &w.Summary)
+		_ = json.Unmarshal(sRaw, &w.Summary) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, w)
 	}
 	return out, rows.Err()

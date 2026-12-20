@@ -64,7 +64,7 @@ func (s *Store) OpsEvents(ctx context.Context) ([]OpsEvent, error) {
 		if err := rows.Scan(&e.ID, &e.At, &e.Kind, &e.Event, &e.Subject, &raw); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(raw, &e.Details)
+		_ = json.Unmarshal(raw, &e.Details) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, e)
 	}
 	return out, rows.Err()

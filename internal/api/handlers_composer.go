@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/harshkushwah5/LVHub/internal/composer"
 	"github.com/harshkushwah5/LVHub/internal/storage"
@@ -39,7 +41,10 @@ func (h *Handlers) GetComposerStrategyByID(c *fiber.Ctx) error {
 	if strat == nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "strategy not found"})
 	}
-	evals, _ := h.store.GetRecentEvaluations(c.Context(), id, 20)
+	evals, evalsErr := h.store.GetRecentEvaluations(c.Context(), id, 20)
+	if evalsErr != nil {
+		log.Warn().Err(evalsErr).Msg("get recent evaluations failed")
+	}
 	return c.JSON(fiber.Map{"strategy": strat, "recent_evaluations": evals})
 }
 
@@ -111,7 +116,7 @@ func (h *Handlers) PostComposerRetire(c *fiber.Ctx) error {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	_ = c.BodyParser(&body)
+	_ = c.BodyParser(&body) // the body is optional: a missing or bad one leaves the defaults
 	if body.Reason == "" {
 		body.Reason = "manual retire"
 	}
@@ -130,11 +135,11 @@ func (h *Handlers) PostComposerRetire(c *fiber.Ctx) error {
 
 // GetComposerLeaderboard handles GET /api/composer/leaderboard?days=30&min_trades=20.
 func (h *Handlers) GetComposerLeaderboard(c *fiber.Ctx) error {
-	days, _ := strconv.Atoi(c.Query("days", "30"))
+	days := c.QueryInt("days", 30)
 	if days <= 0 {
 		days = 30
 	}
-	minTrades, _ := strconv.Atoi(c.Query("min_trades", "20"))
+	minTrades := c.QueryInt("min_trades", 20)
 	if h.store == nil {
 		return c.JSON(fiber.Map{"days": days, "min_trades": minTrades, "leaderboard": []any{}})
 	}
@@ -152,7 +157,7 @@ func (h *Handlers) GetComposerEvaluations(c *fiber.Ctx) error {
 	if err != nil || id <= 0 {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid strategy_id"})
 	}
-	limit, _ := strconv.Atoi(c.Query("limit", "50"))
+	limit := c.QueryInt("limit", 50)
 	if h.store == nil {
 		return c.JSON(fiber.Map{"strategy_id": id, "count": 0, "evaluations": []any{}})
 	}
@@ -185,13 +190,16 @@ func (h *Handlers) PostComposerPause(c *fiber.Ctx) error {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	_ = c.BodyParser(&body)
+	_ = c.BodyParser(&body) // the body is optional: a missing or bad one leaves the defaults
 	if body.Reason == "" {
 		body.Reason = "paused by operator"
 	}
 	email, _ := c.Locals("user_email").(string)
 	if h.store != nil {
-		ctrls, _ := h.store.GetControls(c.Context())
+		ctrls, ctrlsErr := h.store.GetControls(c.Context())
+		if ctrlsErr != nil {
+			log.Warn().Err(ctrlsErr).Msg("get controls failed")
+		}
 		autoProm := false
 		if ctrls != nil {
 			autoProm = ctrls.AutoPromotionEnabled
@@ -210,7 +218,10 @@ func (h *Handlers) PostComposerPause(c *fiber.Ctx) error {
 func (h *Handlers) PostComposerResume(c *fiber.Ctx) error {
 	email, _ := c.Locals("user_email").(string)
 	if h.store != nil {
-		ctrls, _ := h.store.GetControls(c.Context())
+		ctrls, ctrlsErr := h.store.GetControls(c.Context())
+		if ctrlsErr != nil {
+			log.Warn().Err(ctrlsErr).Msg("get controls failed")
+		}
 		autoProm := false
 		if ctrls != nil {
 			autoProm = ctrls.AutoPromotionEnabled
@@ -229,7 +240,10 @@ func (h *Handlers) PostComposerResume(c *fiber.Ctx) error {
 func (h *Handlers) PostComposerEnableAutoPromote(c *fiber.Ctx) error {
 	email, _ := c.Locals("user_email").(string)
 	if h.store != nil {
-		ctrls, _ := h.store.GetControls(c.Context())
+		ctrls, ctrlsErr := h.store.GetControls(c.Context())
+		if ctrlsErr != nil {
+			log.Warn().Err(ctrlsErr).Msg("get controls failed")
+		}
 		autoGen := true
 		if ctrls != nil {
 			autoGen = ctrls.AutoGenerationEnabled
@@ -248,7 +262,10 @@ func (h *Handlers) PostComposerEnableAutoPromote(c *fiber.Ctx) error {
 func (h *Handlers) PostComposerDisableAutoPromote(c *fiber.Ctx) error {
 	email, _ := c.Locals("user_email").(string)
 	if h.store != nil {
-		ctrls, _ := h.store.GetControls(c.Context())
+		ctrls, ctrlsErr := h.store.GetControls(c.Context())
+		if ctrlsErr != nil {
+			log.Warn().Err(ctrlsErr).Msg("get controls failed")
+		}
 		autoGen := true
 		if ctrls != nil {
 			autoGen = ctrls.AutoGenerationEnabled
@@ -320,7 +337,7 @@ func (h *Handlers) GetComposerAttribution(c *fiber.Ctx) error {
 
 // GetComposerHotPrimitives handles GET /api/composer/hot-primitives?days=30.
 func (h *Handlers) GetComposerHotPrimitives(c *fiber.Ctx) error {
-	days, _ := strconv.Atoi(c.Query("days", "30"))
+	days := c.QueryInt("days", 30)
 	if days <= 0 {
 		days = 30
 	}
@@ -351,7 +368,7 @@ func (h *Handlers) GetComposerHotPrimitives(c *fiber.Ctx) error {
 
 // GetComposerGenerations handles GET /api/composer/generations?limit=20.
 func (h *Handlers) GetComposerGenerations(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
+	limit := c.QueryInt("limit", 20)
 	if h.store == nil {
 		return c.JSON(fiber.Map{"count": 0, "generations": []any{}})
 	}
@@ -364,7 +381,7 @@ func (h *Handlers) GetComposerGenerations(c *fiber.Ctx) error {
 
 // GetComposerOverfitAlerts handles GET /api/composer/overfit-alerts?limit=20.
 func (h *Handlers) GetComposerOverfitAlerts(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
+	limit := c.QueryInt("limit", 20)
 	if h.store == nil {
 		return c.JSON(fiber.Map{"count": 0, "alerts": []any{}})
 	}
@@ -389,7 +406,11 @@ func (h *Handlers) GetComposerHealth(c *fiber.Ctx) error {
 	if h.store != nil {
 		now := time.Now().UTC()
 		weekStart := now.AddDate(0, 0, -7)
-		weekCreated, _ = h.store.CountGenerationsInRange(c.Context(), weekStart, now)
+		var weekCreatedErr error
+		weekCreated, weekCreatedErr = h.store.CountGenerationsInRange(c.Context(), weekStart, now)
+		if weekCreatedErr != nil {
+			log.Warn().Err(weekCreatedErr).Msg("count generations in range failed")
+		}
 		if gens, err := h.store.GetRecentGenerations(c.Context(), 20); err == nil {
 			for _, g := range gens {
 				weekDupRejected += g.ChildrenRejectedDup

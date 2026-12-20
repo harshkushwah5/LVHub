@@ -51,10 +51,14 @@ func (o *OverfitDetector) Scan(ctx context.Context) error {
 		if divergence >= o.divergenceThreshold {
 			action := "flagged"
 			if strat.Status == "live" {
-				_ = o.store.UpdateStrategyStatus(ctx, strat.ID, "paper", "overfitting detected: demoted from live")
+				if err := o.store.UpdateStrategyStatus(ctx, strat.ID, "paper", "overfitting detected: demoted from live"); err != nil {
+					o.log.Warn().Err(err).Msg("update strategy status failed")
+				}
 				action = "demoted"
 			}
-			_ = o.store.LogOverfitAlert(ctx, strat.ID, trainWR, recentWR, divergence, action)
+			if err := o.store.LogOverfitAlert(ctx, strat.ID, trainWR, recentWR, divergence, action); err != nil {
+				o.log.Warn().Err(err).Msg("log overfit alert failed")
+			}
 			o.log.Warn().Int("strategy_id", strat.ID).
 				Float64("train_wr", trainWR).Float64("recent_wr", recentWR).
 				Str("action", action).

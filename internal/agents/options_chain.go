@@ -652,10 +652,25 @@ func (a *OptionsChainAgent) Run(ctx context.Context) (*AgentReport, error) {
 		}
 		if a.store != nil {
 			// Read the previous snapshot BEFORE inserting this one, so OI flow compares against the last cycle.
-			prevSnap, _ = a.store.GetLatestOptionsSnapshot(ctx, sym)
-			pcrHist, _ = a.store.GetPCRHistory(ctx, sym, 5)
-			ivHist, _ = a.store.GetHistoricalIVSeries(ctx, sym, 100)
-			liveIV, _ := a.store.GetIVHistory(ctx, sym, 20)
+			var prevSnapErr error
+			prevSnap, prevSnapErr = a.store.GetLatestOptionsSnapshot(ctx, sym)
+			if prevSnapErr != nil {
+				log.Warn().Err(prevSnapErr).Msg("get latest options snapshot failed")
+			}
+			var pcrHistErr error
+			pcrHist, pcrHistErr = a.store.GetPCRHistory(ctx, sym, 5)
+			if pcrHistErr != nil {
+				log.Warn().Err(pcrHistErr).Msg("get pcr history failed")
+			}
+			var ivHistErr error
+			ivHist, ivHistErr = a.store.GetHistoricalIVSeries(ctx, sym, 100)
+			if ivHistErr != nil {
+				log.Warn().Err(ivHistErr).Msg("get historical iv series failed")
+			}
+			liveIV, liveIVErr := a.store.GetIVHistory(ctx, sym, 20)
+			if liveIVErr != nil {
+				log.Warn().Err(liveIVErr).Msg("get iv history failed")
+			}
 			ivHist = append(ivHist, liveIV...)
 			// Every fetched contract is stored on every fresh run, whatever the signal (WAIT included):
 			// this table is the project's only option price history.
@@ -702,10 +717,16 @@ func (a *OptionsChainAgent) Run(ctx context.Context) (*AgentReport, error) {
 				"contracts_fetched":  len(quotes),
 				"score":              an.Score,
 			}
-			_, _ = a.store.InsertReport(ctx, a.Name(), "options_analysis", sym, dataMap, an.Confidence)
-			_, _ = a.store.InsertSignal(ctx, a.Name(), sig.Type, sig.Symbol, sig.Direction, sig.Strength, dataMap)
+			if _, err := a.store.InsertReport(ctx, a.Name(), "options_analysis", sym, dataMap, an.Confidence); err != nil {
+				log.Warn().Err(err).Msg("insert report failed")
+			}
+			if _, err := a.store.InsertSignal(ctx, a.Name(), sig.Type, sig.Symbol, sig.Direction, sig.Strength, dataMap); err != nil {
+				log.Warn().Err(err).Msg("insert signal failed")
+			}
 			optSig := BuildOptionsSignal(sym, q.LTP, storeExp, quotes, an, lotSize, a.budget)
-			_, _ = a.store.InsertOptionsSignal(ctx, optSig)
+			if _, err := a.store.InsertOptionsSignal(ctx, optSig); err != nil {
+				log.Warn().Err(err).Msg("insert options signal failed")
+			}
 		}
 	}
 

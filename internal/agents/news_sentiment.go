@@ -130,8 +130,12 @@ func (a *NewsSentimentAgent) Run(ctx context.Context) (*AgentReport, error) {
 	}
 
 	if a.store != nil {
-		_, _ = a.store.InsertReport(ctx, a.Name(), rep.ReportType, rep.Symbol, rep.Data, rep.Confidence)
-		_, _ = a.store.InsertSignal(ctx, a.Name(), sig.Type, sig.Symbol, sig.Direction, sig.Strength, data)
+		if _, err := a.store.InsertReport(ctx, a.Name(), rep.ReportType, rep.Symbol, rep.Data, rep.Confidence); err != nil {
+			log.Warn().Err(err).Msg("insert report failed")
+		}
+		if _, err := a.store.InsertSignal(ctx, a.Name(), sig.Type, sig.Symbol, sig.Direction, sig.Strength, data); err != nil {
+			log.Warn().Err(err).Msg("insert signal failed")
+		}
 	}
 	return rep, nil
 }

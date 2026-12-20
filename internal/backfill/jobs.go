@@ -86,14 +86,20 @@ func (s *Scheduler) RunPending(ctx context.Context) error {
 			continue
 		}
 
-		_ = s.store.MarkJobRunning(ctx, j.ID)
+		if err := s.store.MarkJobRunning(ctx, j.ID); err != nil {
+			s.log.Warn().Err(err).Msg("mark job running failed")
+		}
 		fetched, stored, checkpoint, err := runner.Run(ctx, j)
 		if err != nil {
-			_ = s.store.MarkJobFailed(ctx, j.ID, err.Error(), checkpoint, fetched, stored)
+			if err := s.store.MarkJobFailed(ctx, j.ID, err.Error(), checkpoint, fetched, stored); err != nil {
+				s.log.Warn().Err(err).Msg("recording the job failure failed")
+			}
 			s.log.Error().Err(err).Int("job_id", j.ID).Msg("backfill job failed")
 			continue
 		}
-		_ = s.store.MarkJobCompleted(ctx, j.ID, checkpoint, fetched, stored)
+		if err := s.store.MarkJobCompleted(ctx, j.ID, checkpoint, fetched, stored); err != nil {
+			s.log.Warn().Err(err).Msg("mark job completed failed")
+		}
 		s.log.Info().Int("job_id", j.ID).Int("rows", stored).Msg("backfill job completed")
 	}
 	return nil

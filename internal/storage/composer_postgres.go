@@ -173,6 +173,7 @@ func (s *Store) GetRecentEvaluations(ctx context.Context, strategyID int, limit 
 // and upserts into strategy_performance_log.
 func (s *Store) ComputeAndStorePerformance(ctx context.Context, strategyID int, periodStart, periodEnd time.Time) (*StrategyPerformance, error) {
 	var fires int
+	// The three counts below stay 0 when a query fails: 0 trades is never enough evidence to promote.
 	_ = s.Pool.QueryRow(
 		ctx,
 		`SELECT COUNT(*) FROM strategy_evaluations

@@ -90,7 +90,7 @@ func (s *Store) QueryPatterns(ctx context.Context, conditions map[string]any) ([
 		if err := rows.Scan(&p.ID, &p.PatternType, &condBytes, &p.Outcome, &p.PnL, &p.ObservedAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(condBytes, &p.Conditions)
+		_ = json.Unmarshal(condBytes, &p.Conditions) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -134,7 +134,7 @@ func (s *Store) GetActiveConfig(ctx context.Context, strategyName string) (*Para
 	if err != nil {
 		return nil, err
 	}
-	_ = json.Unmarshal(raw, &pc.Params)
+	_ = json.Unmarshal(raw, &pc.Params) // a JSON column this service wrote; a bad value leaves the field empty
 	return &pc, nil
 }
 
@@ -157,7 +157,7 @@ func (s *Store) GetAllConfigs(ctx context.Context, strategyName string) ([]Param
 		if err := rows.Scan(&pc.ID, &pc.StrategyName, &raw, &pc.WinRate, &pc.AvgPnL, &pc.SampleCount, &pc.IsActive, &pc.CreatedAt, &pc.UpdatedAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(raw, &pc.Params)
+		_ = json.Unmarshal(raw, &pc.Params) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, pc)
 	}
 	return out, rows.Err()
@@ -169,7 +169,7 @@ func (s *Store) PromoteConfig(ctx context.Context, configID int) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer func() { _ = tx.Rollback(ctx) }() // Rollback after Commit is a no-op
 
 	var strategyName string
 	if err := tx.QueryRow(ctx, `SELECT strategy_name FROM param_configs WHERE id = $1`, configID).Scan(&strategyName); err != nil {
@@ -186,8 +186,8 @@ func (s *Store) PromoteConfig(ctx context.Context, configID int) error {
 
 // CreateABTest creates a running A/B test row.
 func (s *Store) CreateABTest(ctx context.Context, testName string, variantA, variantB map[string]any) (int, error) {
-	rawA, _ := json.Marshal(variantA)
-	rawB, _ := json.Marshal(variantB)
+	rawA, _ := json.Marshal(variantA) // plain data: Marshal cannot fail
+	rawB, _ := json.Marshal(variantB) // plain data: Marshal cannot fail
 	var id int
 	err := s.Pool.QueryRow(
 		ctx,
@@ -233,8 +233,8 @@ func (s *Store) GetRunningTests(ctx context.Context) ([]ABTest, error) {
 		if err := rows.Scan(&t.ID, &t.TestName, &rawA, &rawB, &t.AWins, &t.BWins, &t.ATotalPnL, &t.BTotalPnL, &t.Status, &t.StartedAt, &t.EndedAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(rawA, &t.VariantA)
-		_ = json.Unmarshal(rawB, &t.VariantB)
+		_ = json.Unmarshal(rawA, &t.VariantA) // a JSON column this service wrote; a bad value leaves the field empty
+		_ = json.Unmarshal(rawB, &t.VariantB) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, t)
 	}
 	return out, rows.Err()

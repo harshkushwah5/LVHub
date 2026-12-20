@@ -104,6 +104,9 @@ func (pt *ParamTuner) ProposePromotion(ctx context.Context, strategyName string,
 	if err != nil {
 		return nil, err
 	}
-	active, _ := pt.store.GetActiveConfig(ctx, strategyName)
+	active, activeErr := pt.store.GetActiveConfig(ctx, strategyName)
+	if activeErr != nil {
+		pt.log.Warn().Err(activeErr).Msg("get active config failed")
+	}
 	return RankAndSelectBest(all, active, minSamples), nil
 }

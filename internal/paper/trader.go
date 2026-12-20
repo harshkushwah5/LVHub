@@ -219,7 +219,11 @@ func (t *Trader) Open(ctx context.Context, sig storage.OptionsSignal, source str
 
 	killActive, killReason := false, ""
 	if ks != nil {
-		killActive, killReason, _ = ks.CheckKillSwitch(ctx)
+		var killActiveErr error
+		killActive, killReason, killActiveErr = ks.CheckKillSwitch(ctx)
+		if killActiveErr != nil {
+			t.log.Warn().Err(killActiveErr).Msg("check kill switch failed")
+		}
 	}
 	lotSize := sig.LotSize
 	if lotSize <= 0 {
@@ -276,7 +280,9 @@ func (t *Trader) Open(ctx context.Context, sig storage.OptionsSignal, source str
 		Str("source", source).Msg("paper position opened")
 
 	if t.bus != nil {
-		_ = t.bus.Publish(ctx, eventbus.NewTradeOpenedEvent(sig.Symbol, sig.Direction, qty, sig.Premium))
+		if err := t.bus.Publish(ctx, eventbus.NewTradeOpenedEvent(sig.Symbol, sig.Direction, qty, sig.Premium)); err != nil {
+			t.log.Warn().Err(err).Msg("publish trade opened event failed")
+		}
 	}
 
 	return id, nil
@@ -354,15 +360,19 @@ func (t *Trader) updateAndEvaluate(ctx context.Context, pos *storage.PaperPositi
 	pos.LastTickAt = &now
 
 	if t.store != nil {
-		_ = t.store.RecordPaperTick(ctx, storage.PaperPositionTick{
+		if err := t.store.RecordPaperTick(ctx, storage.PaperPositionTick{
 			PositionID:     pos.ID,
 			Premium:        premium,
 			UnderlyingSpot: underlyingSpot,
 			IV:             iv,
 			PnL:            unrealizedPnL,
 			TickAt:         now,
-		})
-		_ = t.store.UpdatePaperPositionTick(ctx, pos.ID, premium, unrealizedPnL, now)
+		}); err != nil {
+			t.log.Warn().Err(err).Msg("record paper tick failed")
+		}
+		if err := t.store.UpdatePaperPositionTick(ctx, pos.ID, premium, unrealizedPnL, now); err != nil {
+			t.log.Warn().Err(err).Msg("update paper position tick failed")
+		}
 	}
 
 	var entryIV float64
@@ -415,7 +425,9 @@ func (t *Trader) updateAndEvaluate(ctx context.Context, pos *storage.PaperPositi
 	case "tighten_sl":
 		pos.StopLoss = decision.NewStopLoss
 		if t.store != nil {
-			_ = t.store.UpdatePaperPositionSL(ctx, pos.ID, decision.NewStopLoss)
+			if err := t.store.UpdatePaperPositionSL(ctx, pos.ID, decision.NewStopLoss); err != nil {
+				t.log.Warn().Err(err).Msg("update paper position sl failed")
+			}
 		}
 		t.log.Info().Int("position_id", pos.ID).Float64("new_sl", decision.NewStopLoss).Msg("stop loss tightened")
 	}
@@ -446,13 +458,17 @@ func (t *Trader) closePosition(ctx context.Context, pos *storage.PaperPosition, 
 		Msg("paper position closed")
 
 	if t.bus != nil {
-		_ = t.bus.Publish(ctx, eventbus.NewTradeClosedEvent(pos.Symbol, realizedPnL))
+		if err := t.bus.Publish(ctx, eventbus.NewTradeClosedEvent(pos.Symbol, realizedPnL)); err != nil {
+			t.log.Warn().Err(err).Msg("publish trade closed event failed")
+		}
 	}
 
 	t.recordPatternOutcome(ctx, pos, realizedPnL)
 
 	if t.riskMgr != nil {
-		_ = t.riskMgr.UpdateDailyState(ctx, risk.TradeOutcome{PnL: realizedPnL})
+		if err := t.riskMgr.UpdateDailyState(ctx, risk.TradeOutcome{PnL: realizedPnL}); err != nil {
+			t.log.Warn().Err(err).Msg("update daily state failed")
+		}
 	}
 }
 
@@ -472,7 +488,9 @@ func (t *Trader) recordPatternOutcome(ctx context.Context, pos *storage.PaperPos
 	if pnl > 0 {
 		outcome = "win"
 	}
-	_ = t.store.InsertPatternObservation(ctx, "options_paper_trade", conditions, outcome, pnl)
+	if err := t.store.InsertPatternObservation(ctx, "options_paper_trade", conditions, outcome, pnl); err != nil {
+		t.log.Warn().Err(err).Msg("insert pattern observation failed")
+	}
 }
 
 func classifyCloseStatus(reason string) string {

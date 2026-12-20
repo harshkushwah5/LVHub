@@ -73,7 +73,11 @@ func (r *BhavcopyRunner) Run(ctx context.Context, job Job) (int, int, time.Time,
 			continue
 		}
 
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, r.urlFn(d), nil)
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, r.urlFn(d), nil)
+		if reqErr != nil {
+			r.log.Warn().Err(reqErr).Time("date", d).Msg("bhavcopy request not built, continuing")
+			continue
+		}
 		req.Header.Set("User-Agent", r.userAgent)
 		resp, err := r.httpClient.Do(req)
 		if err != nil {
@@ -81,18 +85,18 @@ func (r *BhavcopyRunner) Run(ctx context.Context, job Job) (int, int, time.Time,
 			continue
 		}
 		if resp.StatusCode == http.StatusNotFound {
-			_ = resp.Body.Close()
+			_ = resp.Body.Close() // response already read: nothing to do if Close fails
 			lastCheckpoint = d
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			_ = resp.Body.Close()
+			_ = resp.Body.Close() // response already read: nothing to do if Close fails
 			r.log.Warn().Int("status", resp.StatusCode).Time("date", d).Msg("bhavcopy non-200")
 			continue
 		}
 
 		rows, err := parseBhavcopyZip(resp.Body)
-		_ = resp.Body.Close()
+		_ = resp.Body.Close() // response already read: nothing to do if Close fails
 		if err != nil {
 			return totalFetched, totalStored, lastCheckpoint, fmt.Errorf("parse %s: %w", d.Format("2006-01-02"), err)
 		}
@@ -106,7 +110,9 @@ func (r *BhavcopyRunner) Run(ctx context.Context, job Job) (int, int, time.Time,
 		}
 		totalStored += n
 		lastCheckpoint = d
-		_ = r.store.UpdateJobProgress(ctx, job.ID, d, totalFetched, totalStored)
+		if err := r.store.UpdateJobProgress(ctx, job.ID, d, totalFetched, totalStored); err != nil {
+			r.log.Warn().Err(err).Msg("update job progress failed")
+		}
 
 		if r.dayPause > 0 {
 			time.Sleep(r.dayPause)
@@ -133,7 +139,7 @@ func parseBhavcopyZip(body io.Reader) ([]storage.HistoricalOptionEOD, error) {
 		if err != nil {
 			return nil, err
 		}
-		defer rc.Close()
+		defer rc.Close() // opened for reading: nothing to recover from Close
 
 		cr := csv.NewReader(rc)
 		headers, err := cr.Read()
@@ -160,8 +166,12 @@ func parseBhavcopyZip(body io.Reader) ([]storage.HistoricalOptionEOD, error) {
 				}
 				return ""
 			}
-			exp, _ := parseNSEDate(get("EXPIRY_DT"))
-			td, _ := parseNSEDate(get("TIMESTAMP"))
+			exp, expErr := parseNSEDate(get("EXPIRY_DT"))
+			td, tdErr := parseNSEDate(get("TIMESTAMP"))
+			if expErr != nil || tdErr != nil {
+				continue // a row without a valid trade date and expiry cannot be stored
+			}
+			// NSE leaves price, volume and OI cells blank for contracts that did not trade: they read as 0.
 			strike, _ := strconv.ParseFloat(get("STRIKE_PR"), 64)
 			openPx, _ := strconv.ParseFloat(get("OPEN"), 64)
 			highPx, _ := strconv.ParseFloat(get("HIGH"), 64)

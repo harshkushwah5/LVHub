@@ -5,13 +5,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/gofiber/fiber/v2"
 )
 
 // GetPaperPositions handles GET /api/paper/positions?status=open|all.
 func (h *Handlers) GetPaperPositions(c *fiber.Ctx) error {
 	status := strings.ToLower(strings.TrimSpace(c.Query("status", "open")))
-	days, _ := strconv.Atoi(c.Query("days", "30"))
+	days := c.QueryInt("days", 30)
 	if days <= 0 {
 		days = 30
 	}
@@ -56,7 +58,10 @@ func (h *Handlers) GetPaperPositionByID(c *fiber.Ctx) error {
 	if pos == nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "position not found"})
 	}
-	ticks, _ := h.store.GetPaperPositionTicks(c.Context(), id, 500)
+	ticks, ticksErr := h.store.GetPaperPositionTicks(c.Context(), id, 500)
+	if ticksErr != nil {
+		log.Warn().Err(ticksErr).Msg("get paper position ticks failed")
+	}
 	return c.JSON(fiber.Map{"position": pos, "ticks": ticks})
 }
 
@@ -111,7 +116,7 @@ func (h *Handlers) PostPaperPositionClose(c *fiber.Ctx) error {
 	var body struct {
 		ExitPremium float64 `json:"exit_premium"`
 	}
-	_ = c.BodyParser(&body)
+	_ = c.BodyParser(&body) // the body is optional: a missing or bad one leaves the defaults
 	if h.paperTrader == nil {
 		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "paper trader unavailable"})
 	}

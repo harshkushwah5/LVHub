@@ -90,7 +90,9 @@ func (g *DailyReportGenerator) Generate(ctx context.Context, date time.Time) (ma
 		if rs, err := g.store.GetRiskState(ctx, date); err == nil && rs != nil {
 			summary["risk_state"] = rs
 		}
-		_ = g.store.InsertDailyReport(ctx, date, summary, tradesData, netPnL)
+		if err := g.store.InsertDailyReport(ctx, date, summary, tradesData, netPnL); err != nil {
+			g.log.Warn().Err(err).Msg("insert daily report failed")
+		}
 	}
 
 	if g.tg != nil && g.chatID != "" {
@@ -100,7 +102,9 @@ func (g *DailyReportGenerator) Generate(ctx context.Context, date time.Time) (ma
 				msg += "\nAgent scorecard, 30-minute NIFTY calls (last 30 days):\n" + strings.Join(lines, "\n")
 			}
 		}
-		_ = g.tg.SendMessage(ctx, g.chatID, msg)
+		if err := g.tg.SendMessage(ctx, g.chatID, msg); err != nil {
+			g.log.Warn().Err(err).Msg("telegram send failed")
+		}
 	}
 	return summary, nil
 }

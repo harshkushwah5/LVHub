@@ -3,6 +3,8 @@ package api
 import (
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -14,7 +16,10 @@ func (h *Handlers) GetRiskState(c *fiber.Ctx) error {
 		}
 	}
 	if h.riskMgr != nil {
-		active, reason, _ := h.riskMgr.CheckKillSwitch(c.Context())
+		active, reason, activeErr := h.riskMgr.CheckKillSwitch(c.Context())
+		if activeErr != nil {
+			log.Warn().Err(activeErr).Msg("check kill switch failed")
+		}
 		return c.JSON(fiber.Map{"kill_switch_active": active, "kill_switch_reason": reason})
 	}
 	return c.JSON(fiber.Map{"kill_switch_active": false})
@@ -25,7 +30,7 @@ func (h *Handlers) PostRiskKillSwitchReset(c *fiber.Ctx) error {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	_ = c.BodyParser(&body)
+	_ = c.BodyParser(&body) // the body is optional: a missing or bad one leaves the defaults
 	if body.Reason == "" {
 		body.Reason = "manual admin reset"
 	}

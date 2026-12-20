@@ -78,7 +78,7 @@ func (s *Store) queryPredictions(ctx context.Context, sql string, args ...any) (
 			&p.MoveClosePct, &p.OutcomeClose, &p.ScoredAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(raw, &p.Details)
+		_ = json.Unmarshal(raw, &p.Details) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, p)
 	}
 	return out, rows.Err()

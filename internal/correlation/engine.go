@@ -76,10 +76,14 @@ func (ce *CorrelationEngine) ComputeAndStore(ctx context.Context, series map[str
 		corr := Pearson(a, b)
 		out[name] = corr
 		if ce.store != nil {
-			_ = ce.store.UpsertCorrelation(ctx, name, corr, 60)
+			if err := ce.store.UpsertCorrelation(ctx, name, corr, 60); err != nil {
+				ce.log.Warn().Err(err).Msg("upsert correlation failed")
+			}
 		}
 		if prevCorr, ok := prev[name]; ok && math.Abs(corr-prevCorr) > 0.3 && ce.bus != nil {
-			_ = ce.bus.Publish(ctx, eventbus.NewRiskAlertEvent(fmt.Sprintf("%s correlation shifted %.2f -> %.2f", name, prevCorr, corr), "medium"))
+			if err := ce.bus.Publish(ctx, eventbus.NewRiskAlertEvent(fmt.Sprintf("%s correlation shifted %.2f -> %.2f", name, prevCorr, corr), "medium")); err != nil {
+				ce.log.Warn().Err(err).Msg("publish risk alert event failed")
+			}
 		}
 	}
 	return out

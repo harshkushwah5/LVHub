@@ -44,7 +44,7 @@ func (s *Store) UpdateControls(ctx context.Context, autoGen, autoPromote bool, p
 
 // LogGeneration inserts a composer_generations record.
 func (s *Store) LogGeneration(ctx context.Context, gen ComposerGeneration) error {
-	raw, _ := json.Marshal(gen.Summary)
+	raw, _ := json.Marshal(gen.Summary) // plain data: Marshal cannot fail
 	if len(raw) == 0 {
 		raw = []byte("{}")
 	}
@@ -80,7 +80,7 @@ func (s *Store) GetRecentGenerations(ctx context.Context, limit int) ([]Composer
 		if err := rows.Scan(&g.ID, &g.RunAt, &g.Trigger, &g.ParentsConsidered, &g.ChildrenCreated, &g.ChildrenRejectedDup, &g.ChildrenRejectedInvalid, &raw); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(raw, &g.Summary)
+		_ = json.Unmarshal(raw, &g.Summary) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, g)
 	}
 	return out, rows.Err()

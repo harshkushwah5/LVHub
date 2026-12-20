@@ -106,7 +106,9 @@ func serve(ctx context.Context, cfg *config.Config, store *storage.Store, angelC
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(res)
+		if err := enc.Encode(res); err != nil {
+			log.Error().Err(err).Msg("writing the cycle result failed")
+		}
 		return
 	}
 
@@ -272,8 +274,12 @@ func serve(ctx context.Context, cfg *config.Config, store *storage.Store, angelC
 				if !isNSEMarketHours(time.Now()) {
 					continue
 				}
-				_, _ = mtfAnalyzer.Analyze(ctx, "NIFTY", clients.AngelSymbolTokens["NIFTY"])
-				_, _ = mtfAnalyzer.Analyze(ctx, "BANKNIFTY", clients.AngelSymbolTokens["BANKNIFTY"])
+				if _, err := mtfAnalyzer.Analyze(ctx, "NIFTY", clients.AngelSymbolTokens["NIFTY"]); err != nil {
+					log.Warn().Err(err).Msg("multi-timeframe analysis failed")
+				}
+				if _, err := mtfAnalyzer.Analyze(ctx, "BANKNIFTY", clients.AngelSymbolTokens["BANKNIFTY"]); err != nil {
+					log.Warn().Err(err).Msg("multi-timeframe analysis failed")
+				}
 			}
 		}
 	}()
@@ -297,55 +303,77 @@ func serve(ctx context.Context, cfg *config.Config, store *storage.Store, angelC
 				}
 				if isWeekday && loc.Hour() == 15 && loc.Minute() == 45 && lastDaily != dayKey {
 					lastDaily = dayKey
-					_, _ = dailyRpt.Generate(ctx, loc)
-					_ = selfOpt.RunDailyCycle(ctx)
+					if _, err := dailyRpt.Generate(ctx, loc); err != nil {
+						log.Warn().Err(err).Msg("daily report failed")
+					}
+					if err := selfOpt.RunDailyCycle(ctx); err != nil {
+						log.Warn().Err(err).Msg("learning daily cycle failed")
+					}
 				}
 				if isWeekday && loc.Hour() == 15 && loc.Minute() == 50 && lastSession != dayKey {
 					lastSession = dayKey
-					_ = profiler.AggregateToday(ctx)
+					if err := profiler.AggregateToday(ctx); err != nil {
+						log.Warn().Err(err).Msg("session profile aggregation failed")
+					}
 				}
 				if isWeekday && loc.Hour() == 16 && loc.Minute() == 0 && lastCorr != dayKey {
 					lastCorr = dayKey
-					_, _ = corrEngine.ComputeDaily(ctx)
+					if _, err := corrEngine.ComputeDaily(ctx); err != nil {
+						log.Warn().Err(err).Msg("daily correlation failed")
+					}
 				}
 				if loc.Weekday() == time.Friday && loc.Hour() == 16 && loc.Minute() == 0 && lastWeekly != dayKey {
 					lastWeekly = dayKey
-					_, _ = weeklyRpt.Generate(ctx)
+					if _, err := weeklyRpt.Generate(ctx); err != nil {
+						log.Warn().Err(err).Msg("weekly report failed")
+					}
 				}
 				if isWeekday && loc.Hour() == 16 && loc.Minute() == 5 && lastPromoter != dayKey {
 					lastPromoter = dayKey
 					if promoter != nil {
-						_ = promoter.Review(ctx)
+						if err := promoter.Review(ctx); err != nil {
+							log.Warn().Err(err).Msg("composer promotion review failed")
+						}
 					}
 				}
 				if isWeekday && loc.Hour() == 15 && loc.Minute() == 55 && lastAttr != dayKey {
 					lastAttr = dayKey
 					if attrEngine != nil {
-						_ = attrEngine.RunDaily(ctx, loc)
+						if err := attrEngine.RunDaily(ctx, loc); err != nil {
+							log.Warn().Err(err).Msg("strategy attribution failed")
+						}
 					}
 				}
 				if isWeekday && loc.Hour() == 16 && loc.Minute() == 10 && lastAutoGen != dayKey {
 					lastAutoGen = dayKey
 					if autoSched != nil {
-						_ = autoSched.DailyRun(ctx)
+						if err := autoSched.DailyRun(ctx); err != nil {
+							log.Warn().Err(err).Msg("composer daily generation failed")
+						}
 					}
 				}
 				if isWeekday && loc.Hour() == 16 && loc.Minute() == 15 && lastAutoProm != dayKey {
 					lastAutoProm = dayKey
 					if autoPromoter != nil {
-						_ = autoPromoter.Review(ctx)
+						if err := autoPromoter.Review(ctx); err != nil {
+							log.Warn().Err(err).Msg("composer auto-promotion review failed")
+						}
 					}
 				}
 				if loc.Weekday() == time.Sunday && loc.Hour() == 17 && loc.Minute() == 0 && lastWeeklyGen != dayKey {
 					lastWeeklyGen = dayKey
 					if autoSched != nil {
-						_ = autoSched.WeeklyRun(ctx)
+						if err := autoSched.WeeklyRun(ctx); err != nil {
+							log.Warn().Err(err).Msg("composer weekly generation failed")
+						}
 					}
 				}
 				if loc.Weekday() == time.Sunday && loc.Hour() == 17 && loc.Minute() == 30 && lastOverfit != dayKey {
 					lastOverfit = dayKey
 					if overfitDet != nil {
-						_ = overfitDet.Scan(ctx)
+						if err := overfitDet.Scan(ctx); err != nil {
+							log.Warn().Err(err).Msg("overfitting scan failed")
+						}
 					}
 				}
 			}
@@ -388,7 +416,9 @@ func serve(ctx context.Context, cfg *config.Config, store *storage.Store, angelC
 		<-ctx.Done()
 		log.Info().Msg("shutting down gracefully...")
 		bus.Close()
-		_ = srv.Shutdown()
+		if err := srv.Shutdown(); err != nil {
+			log.Warn().Err(err).Msg("http server shutdown failed")
+		}
 	}()
 
 	if err := api.Listen(srv, cfg.ServerPort); err != nil {
@@ -410,7 +440,9 @@ func checkFrozenRisk(token, chatID string, effective riskfreeze.Limits, mode str
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_ = clients.NewTelegramClient(token, "", nil).SendMessage(ctx, chatID, text)
+		if err := clients.NewTelegramClient(token, "", nil).SendMessage(ctx, chatID, text); err != nil {
+			log.Warn().Err(err).Msg("frozen-risk telegram alert failed")
+		}
 	}
 	v, err := riskfreeze.Check(riskfreeze.DefaultFrozenPath, effective, mode)
 	if errors.Is(err, riskfreeze.ErrNotFrozen) {

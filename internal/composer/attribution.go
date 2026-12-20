@@ -42,7 +42,10 @@ func (a *AttributionEngine) RunDaily(ctx context.Context, date time.Time) error 
 		attr.ContributedTrades++
 	}
 
-	evals, _ := a.store.GetEvaluationsFiredOn(ctx, date)
+	evals, evalsErr := a.store.GetEvaluationsFiredOn(ctx, date)
+	if evalsErr != nil {
+		a.log.Warn().Err(evalsErr).Msg("get evaluations fired on failed")
+	}
 	for _, e := range evals {
 		if attr, ok := attributions[e.StrategyID]; ok {
 			if attr.ContributedTrades == 0 {
@@ -58,7 +61,9 @@ func (a *AttributionEngine) RunDaily(ctx context.Context, date time.Time) error 
 	}
 
 	for _, attr := range attributions {
-		_ = a.store.UpsertAttribution(ctx, *attr)
+		if err := a.store.UpsertAttribution(ctx, *attr); err != nil {
+			a.log.Warn().Err(err).Msg("upsert attribution failed")
+		}
 	}
 	return nil
 }

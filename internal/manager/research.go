@@ -249,7 +249,11 @@ func EvaluateConsensus(reports []*agents.AgentReport) ConsensusResult {
 // RunCycle runs all agents concurrently (individual errors do not abort other agents).
 func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error) {
 	if m.riskMgr != nil {
-		if active, reason, _ := m.riskMgr.CheckKillSwitch(ctx); active {
+		active, reason, killErr := m.riskMgr.CheckKillSwitch(ctx)
+		if killErr != nil {
+			log.Warn().Err(killErr).Msg("check kill switch failed")
+		}
+		if active {
 			return ConsensusResult{Direction: "neutral", Timestamp: time.Now().UTC()}, fmt.Errorf("kill switch active: %s", reason)
 		}
 	}
@@ -286,7 +290,7 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 			return nil
 		})
 	}
-	_ = g.Wait()
+	_ = g.Wait() // every agent goroutine returns nil: failures are recorded per agent above
 
 	cons := EvaluateConsensus(reports)
 
@@ -325,24 +329,34 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 	}
 
 	if m.store != nil {
-		_, _ = m.store.InsertReport(ctx, "research_manager", "consensus", "NIFTY", map[string]any{
+		if _, err := m.store.InsertReport(ctx, "research_manager", "consensus", "NIFTY", map[string]any{
 			"consensus_reached": cons.ConsensusReached,
 			"direction":         cons.Direction,
 			"agree_count":       cons.AgreeCount,
 			"avg_confidence":    cons.AvgConfidence,
 			"agent_count":       len(reports),
-		}, cons.AvgConfidence)
+		}, cons.AvgConfidence); err != nil {
+			log.Warn().Err(err).Msg("insert report failed")
+		}
 	}
 
 	if m.composer != nil && m.stateBuilder != nil {
 		if state, stErr := m.stateBuilder.BuildFor(ctx, "NIFTY"); stErr == nil {
 			var fired []composer.FiredSignal
 			if m.costGuard != nil {
-				fired, _ = m.costGuard.Wrap(ctx, func() ([]composer.FiredSignal, error) {
+				var firedErr error
+				fired, firedErr = m.costGuard.Wrap(ctx, func() ([]composer.FiredSignal, error) {
 					return m.composer.EvaluateAll(ctx, state)
 				})
+				if firedErr != nil {
+					log.Warn().Err(firedErr).Msg("composer evaluation failed")
+				}
 			} else {
-				fired, _ = m.composer.EvaluateAll(ctx, state)
+				var firedErr error
+				fired, firedErr = m.composer.EvaluateAll(ctx, state)
+				if firedErr != nil {
+					log.Warn().Err(firedErr).Msg("composer evaluation failed")
+				}
 			}
 			for _, fs := range fired {
 				cons.Signals = append(cons.Signals, agents.Signal{
@@ -395,7 +409,9 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 
 	if cons.ConsensusReached && m.gate != nil {
 		if m.bus != nil {
-			_ = m.bus.Publish(ctx, eventbus.NewSignalFiredEvent("NIFTY", cons.Direction, cons.AvgConfidence))
+			if err := m.bus.Publish(ctx, eventbus.NewSignalFiredEvent("NIFTY", cons.Direction, cons.AvgConfidence)); err != nil {
+				log.Warn().Err(err).Msg("publish signal fired event failed")
+			}
 		}
 		liveSpot := m.resolveLiveSpot(ctx, "NIFTY", reports)
 		if m.smartEntry != nil {

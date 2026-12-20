@@ -22,7 +22,7 @@ func backfillHistory(ctx context.Context, cfg *config.Config, store *storage.Sto
 	fromStr := fs.String("from", "", "YYYY-MM-DD")
 	toStr := fs.String("to", "", "YYYY-MM-DD")
 	lvPath := fs.String("lvtrade-path", cfg.LVTradeDataPath, "Absolute path to LVTrade data folder")
-	_ = fs.Parse(os.Args[2:])
+	_ = fs.Parse(os.Args[2:]) // ExitOnError: Parse exits on a bad flag
 
 	if *jobType == "lvtrade-import" {
 		if *lvPath == "" {
@@ -59,17 +59,37 @@ func backfillHistory(ctx context.Context, cfg *config.Config, store *storage.Sto
 	if *jobType != "iv-compute" {
 		sched := backfill.NewScheduler(store, angelClient, nil, log.Logger)
 		if *jobType == "all" {
-			_, _ = sched.EnqueueJob(ctx, "candles", "NIFTY", "ONE_DAY", from, to)
-			_, _ = sched.EnqueueJob(ctx, "candles", "NIFTY", "FIFTEEN_MINUTE", from, to)
-			_, _ = sched.EnqueueJob(ctx, "candles", "NIFTY", "FIVE_MINUTE", from, to)
-			_, _ = sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "ONE_DAY", from, to)
-			_, _ = sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "FIFTEEN_MINUTE", from, to)
-			_, _ = sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "FIVE_MINUTE", from, to)
-			_, _ = sched.EnqueueJob(ctx, "vix", "INDIAVIX", "ONE_DAY", from, to)
-			_, _ = sched.EnqueueJob(ctx, "sector", "", "ONE_DAY", from, to)
-			_, _ = sched.EnqueueJob(ctx, "bhavcopy", "", "DAILY_EOD", from, to)
+			if _, err := sched.EnqueueJob(ctx, "candles", "NIFTY", "ONE_DAY", from, to); err != nil {
+				log.Warn().Err(err).Msg("enqueue job failed")
+			}
+			if _, err := sched.EnqueueJob(ctx, "candles", "NIFTY", "FIFTEEN_MINUTE", from, to); err != nil {
+				log.Warn().Err(err).Msg("enqueue job failed")
+			}
+			if _, err := sched.EnqueueJob(ctx, "candles", "NIFTY", "FIVE_MINUTE", from, to); err != nil {
+				log.Warn().Err(err).Msg("enqueue job failed")
+			}
+			if _, err := sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "ONE_DAY", from, to); err != nil {
+				log.Warn().Err(err).Msg("enqueue job failed")
+			}
+			if _, err := sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "FIFTEEN_MINUTE", from, to); err != nil {
+				log.Warn().Err(err).Msg("enqueue job failed")
+			}
+			if _, err := sched.EnqueueJob(ctx, "candles", "BANKNIFTY", "FIVE_MINUTE", from, to); err != nil {
+				log.Warn().Err(err).Msg("enqueue job failed")
+			}
+			if _, err := sched.EnqueueJob(ctx, "vix", "INDIAVIX", "ONE_DAY", from, to); err != nil {
+				log.Warn().Err(err).Msg("enqueue job failed")
+			}
+			if _, err := sched.EnqueueJob(ctx, "sector", "", "ONE_DAY", from, to); err != nil {
+				log.Warn().Err(err).Msg("enqueue job failed")
+			}
+			if _, err := sched.EnqueueJob(ctx, "bhavcopy", "", "DAILY_EOD", from, to); err != nil {
+				log.Warn().Err(err).Msg("enqueue job failed")
+			}
 		} else if *jobType != "" {
-			_, _ = sched.EnqueueJob(ctx, *jobType, *symbol, *timeframeStr, from, to)
+			if _, err := sched.EnqueueJob(ctx, *jobType, *symbol, *timeframeStr, from, to); err != nil {
+				log.Warn().Err(err).Msg("enqueue job failed")
+			}
 		}
 		if err := sched.RunPending(ctx); err != nil {
 			log.Fatal().Err(err).Msg("backfill failed")

@@ -197,9 +197,9 @@ func (g *GeneticEngine) weightedSample(pool []json.RawMessage, n int, parentARul
 }
 
 func deepCopySpec(spec StrategySpec) StrategySpec {
-	raw, _ := json.Marshal(spec)
+	raw, _ := json.Marshal(spec) // plain data: Marshal cannot fail
 	var cp StrategySpec
-	_ = json.Unmarshal(raw, &cp)
+	_ = json.Unmarshal(raw, &cp) // bytes Marshal just produced from the same type
 	return cp
 }
 

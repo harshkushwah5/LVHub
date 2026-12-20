@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog/log"
 )
 
 const angelScripMasterURL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
@@ -106,7 +108,7 @@ func (m *NFOMaster) ensureLoaded(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() // response already read: nothing to do if Close fails
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("scrip master HTTP %d", resp.StatusCode)
 	}
@@ -169,7 +171,9 @@ func (m *NFOMaster) ensureLoaded(ctx context.Context) error {
 
 	if err := os.MkdirAll(filepath.Dir(m.cachePath), 0o755); err == nil {
 		if data, mErr := json.Marshal(filtered); mErr == nil {
-			_ = os.WriteFile(m.cachePath, data, 0o644)
+			if err := os.WriteFile(m.cachePath, data, 0o644); err != nil {
+				log.Warn().Err(err).Msg("nfo master cache write failed")
+			}
 		}
 	}
 	m.entries = filtered

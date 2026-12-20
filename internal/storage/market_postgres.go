@@ -60,8 +60,8 @@ func (s *Store) GetLatestSectors(ctx context.Context) ([]SectorData, error) {
 		if err := rows.Scan(&d.ID, &d.SectorName, &d.IndexValue, &d.ChangePct, &d.Volume, &gRaw, &lRaw, &d.CapturedAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(gRaw, &d.TopGainers)
-		_ = json.Unmarshal(lRaw, &d.TopLosers)
+		_ = json.Unmarshal(gRaw, &d.TopGainers) // a JSON column this service wrote; a bad value leaves the field empty
+		_ = json.Unmarshal(lRaw, &d.TopLosers)  // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, d)
 	}
 	return out, rows.Err()
@@ -155,10 +155,10 @@ type SessionProfile struct {
 
 // InsertMTFAnalysis persists multi-timeframe confluence results.
 func (s *Store) InsertMTFAnalysis(ctx context.Context, mtf MTFAnalysis) error {
-	r1, _ := json.Marshal(mtf.TF1m)
-	r5, _ := json.Marshal(mtf.TF5m)
-	r15, _ := json.Marshal(mtf.TF15m)
-	rd, _ := json.Marshal(mtf.TFDaily)
+	r1, _ := json.Marshal(mtf.TF1m)    // plain data: Marshal cannot fail
+	r5, _ := json.Marshal(mtf.TF5m)    // plain data: Marshal cannot fail
+	r15, _ := json.Marshal(mtf.TF15m)  // plain data: Marshal cannot fail
+	rd, _ := json.Marshal(mtf.TFDaily) // plain data: Marshal cannot fail
 	_, err := s.Pool.Exec(ctx, `INSERT INTO multi_tf_analysis (symbol, tf_1m, tf_5m, tf_15m, tf_daily, confluence_score, direction) VALUES ($1, $2::jsonb, $3::jsonb, $4::jsonb, $5::jsonb, $6, $7)`, mtf.Symbol, string(r1), string(r5), string(r15), string(rd), mtf.ConfluenceScore, mtf.Direction)
 	return err
 }
@@ -172,10 +172,10 @@ func (s *Store) GetLatestMTF(ctx context.Context, symbol string) (*MTFAnalysis, 
 	if err != nil {
 		return nil, err
 	}
-	_ = json.Unmarshal(r1, &m.TF1m)
-	_ = json.Unmarshal(r5, &m.TF5m)
-	_ = json.Unmarshal(r15, &m.TF15m)
-	_ = json.Unmarshal(rd, &m.TFDaily)
+	_ = json.Unmarshal(r1, &m.TF1m)    // a JSON column this service wrote; a bad value leaves the field empty
+	_ = json.Unmarshal(r5, &m.TF5m)    // a JSON column this service wrote; a bad value leaves the field empty
+	_ = json.Unmarshal(r15, &m.TF15m)  // a JSON column this service wrote; a bad value leaves the field empty
+	_ = json.Unmarshal(rd, &m.TFDaily) // a JSON column this service wrote; a bad value leaves the field empty
 	return &m, nil
 }
 

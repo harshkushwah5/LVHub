@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/harshkushwah5/LVHub/internal/composer"
 )
 
@@ -122,28 +124,54 @@ func (b *Bot) cmdComposer(ctx context.Context, chatID int64, parts []string) str
 		if len(parts) >= 3 {
 			reason = strings.Join(parts[2:], " ")
 		}
-		ctrls, _ := b.store.GetControls(ctx)
+		ctrls, ctrlsErr := b.store.GetControls(ctx)
+		if ctrlsErr != nil {
+			log.Warn().Err(ctrlsErr).Msg("get controls failed")
+		}
 		autoProm := ctrls != nil && ctrls.AutoPromotionEnabled
-		_ = b.store.UpdateControls(ctx, false, autoProm, reason, fmt.Sprintf("telegram:%d", chatID))
+		if err := b.store.UpdateControls(ctx, false, autoProm, reason, fmt.Sprintf("telegram:%d", chatID)); err != nil {
+			log.Warn().Err(err).Msg("update controls failed")
+		}
 		return "Composer auto-generation paused: " + reason
 	case "resume":
-		ctrls, _ := b.store.GetControls(ctx)
+		ctrls, ctrlsErr := b.store.GetControls(ctx)
+		if ctrlsErr != nil {
+			log.Warn().Err(ctrlsErr).Msg("get controls failed")
+		}
 		autoProm := ctrls != nil && ctrls.AutoPromotionEnabled
-		_ = b.store.UpdateControls(ctx, true, autoProm, "", fmt.Sprintf("telegram:%d", chatID))
+		if err := b.store.UpdateControls(ctx, true, autoProm, "", fmt.Sprintf("telegram:%d", chatID)); err != nil {
+			log.Warn().Err(err).Msg("update controls failed")
+		}
 		return "Composer auto-generation resumed."
 	case "enable_auto_promote":
-		ctrls, _ := b.store.GetControls(ctx)
+		ctrls, ctrlsErr := b.store.GetControls(ctx)
+		if ctrlsErr != nil {
+			log.Warn().Err(ctrlsErr).Msg("get controls failed")
+		}
 		autoGen := ctrls == nil || ctrls.AutoGenerationEnabled
-		_ = b.store.UpdateControls(ctx, autoGen, true, "", fmt.Sprintf("telegram:%d", chatID))
+		if err := b.store.UpdateControls(ctx, autoGen, true, "", fmt.Sprintf("telegram:%d", chatID)); err != nil {
+			log.Warn().Err(err).Msg("update controls failed")
+		}
 		return "Composer auto-promotion ENABLED (requires Telegram confirmation per candidate)."
 	case "disable_auto_promote":
-		ctrls, _ := b.store.GetControls(ctx)
+		ctrls, ctrlsErr := b.store.GetControls(ctx)
+		if ctrlsErr != nil {
+			log.Warn().Err(ctrlsErr).Msg("get controls failed")
+		}
 		autoGen := ctrls == nil || ctrls.AutoGenerationEnabled
-		_ = b.store.UpdateControls(ctx, autoGen, false, "", fmt.Sprintf("telegram:%d", chatID))
+		if err := b.store.UpdateControls(ctx, autoGen, false, "", fmt.Sprintf("telegram:%d", chatID)); err != nil {
+			log.Warn().Err(err).Msg("update controls failed")
+		}
 		return "Composer auto-promotion DISABLED."
 	default:
-		ctrls, _ := b.store.GetControls(ctx)
-		weekCreated, _ := b.store.CountGenerationsInRange(ctx, time.Now().UTC().AddDate(0, 0, -7), time.Now().UTC())
+		ctrls, ctrlsErr := b.store.GetControls(ctx)
+		if ctrlsErr != nil {
+			log.Warn().Err(ctrlsErr).Msg("get controls failed")
+		}
+		weekCreated, weekCreatedErr := b.store.CountGenerationsInRange(ctx, time.Now().UTC().AddDate(0, 0, -7), time.Now().UTC())
+		if weekCreatedErr != nil {
+			log.Warn().Err(weekCreatedErr).Msg("count generations in range failed")
+		}
 		if ctrls == nil {
 			return fmt.Sprintf("Composer: weekly_created=%d/20", weekCreated)
 		}
@@ -236,7 +264,10 @@ func (b *Bot) cmdHotPrimitives(ctx context.Context, chatID int64, parts []string
 			days = d
 		}
 	}
-	board, _ := b.store.GetStrategyLeaderboard(ctx, time.Now().UTC().AddDate(0, 0, -days), 1)
+	board, boardErr := b.store.GetStrategyLeaderboard(ctx, time.Now().UTC().AddDate(0, 0, -days), 1)
+	if boardErr != nil {
+		log.Warn().Err(boardErr).Msg("get strategy leaderboard failed")
+	}
 	counts := make(map[string]int)
 	for _, p := range board {
 		if p.WinRate < 0.50 {

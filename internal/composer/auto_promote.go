@@ -73,7 +73,7 @@ func (p *AutoPromoter) Review(ctx context.Context) error {
 			continue
 		}
 
-		n, _ := rand.Int(rand.Reader, big.NewInt(900000))
+		n, _ := rand.Int(rand.Reader, big.NewInt(900000)) // crypto/rand does not fail since Go 1.24
 		code := fmt.Sprintf("%06d", n.Int64()+100000)
 		p.mu.Lock()
 		p.requests[strat.ID] = promoteConfirm{code: code, expiresAt: time.Now().UTC().Add(time.Hour)}
@@ -84,7 +84,9 @@ func (p *AutoPromoter) Review(ctx context.Context) error {
 				"Auto-promote candidate: %s (#%d)\nEdge: +%.1f%% | Trades: %d | Win rate: %.1f%% | p=%.4f\nReply with: /confirm_promote %d %s (expires in 1 hour)",
 				strat.Name, strat.ID, perf.BaselineDelta*100, perf.PaperTrades, perf.WinRate*100, perf.PValue, strat.ID, code,
 			)
-			_ = p.tg.SendMessage(ctx, p.chatID, msg)
+			if err := p.tg.SendMessage(ctx, p.chatID, msg); err != nil {
+				p.log.Warn().Err(err).Msg("telegram send failed")
+			}
 		}
 	}
 	return nil

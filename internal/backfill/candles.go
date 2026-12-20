@@ -70,7 +70,9 @@ func (r *CandleRunner) Run(ctx context.Context, job Job) (int, int, time.Time, e
 		totalStored += n
 		lastCheckpoint = batchEnd
 
-		_ = r.store.UpdateJobProgress(ctx, job.ID, batchEnd, totalFetched, totalStored)
+		if err := r.store.UpdateJobProgress(ctx, job.ID, batchEnd, totalFetched, totalStored); err != nil {
+			r.log.Warn().Err(err).Msg("update job progress failed")
+		}
 		if r.batchPause > 0 {
 			time.Sleep(r.batchPause)
 		}

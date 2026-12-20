@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/harshkushwah5/LVHub/internal/backfill"
 	"github.com/rs/zerolog"
@@ -71,7 +73,11 @@ func (h *Handlers) PostBackfillJob(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	sched := backfill.NewScheduler(h.store, h.angel, nil, zerolog.Nop())
-	go func() { _ = sched.RunPending(c.Context()) }()
+	go func() {
+		if err := sched.RunPending(c.Context()); err != nil {
+			log.Warn().Err(err).Msg("backfill run failed")
+		}
+	}()
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": id, "status": "pending"})
 }
 
@@ -88,7 +94,11 @@ func (h *Handlers) PostBackfillJobRetry(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	sched := backfill.NewScheduler(h.store, h.angel, nil, zerolog.Nop())
-	go func() { _ = sched.RunPending(c.Context()) }()
+	go func() {
+		if err := sched.RunPending(c.Context()); err != nil {
+			log.Warn().Err(err).Msg("backfill run failed")
+		}
+	}()
 	return c.JSON(fiber.Map{"id": id, "status": "pending"})
 }
 
@@ -161,7 +171,7 @@ func (h *Handlers) PostLVTradeImport(c *fiber.Ctx) error {
 	var body struct {
 		LVTradePath string `json:"lvtrade_path"`
 	}
-	_ = c.BodyParser(&body)
+	_ = c.BodyParser(&body) // a missing or bad body leaves lvtrade_path empty, answered with 400 below
 	if body.LVTradePath == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "lvtrade_path is required"})
 	}
@@ -185,7 +195,7 @@ func (h *Handlers) PostLVTradeImport(c *fiber.Ctx) error {
 
 // GetLVTradeImports handles GET /api/backfill/lvtrade-imports?limit=20.
 func (h *Handlers) GetLVTradeImports(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
+	limit := c.QueryInt("limit", 20)
 	if h.store == nil {
 		return c.JSON(fiber.Map{"count": 0, "imports": []any{}})
 	}

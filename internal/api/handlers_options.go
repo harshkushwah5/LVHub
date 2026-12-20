@@ -1,7 +1,6 @@
 package api
 
 import (
-	"strconv"
 	"strings"
 	"time"
 
@@ -27,7 +26,7 @@ func (h *Handlers) GetOptionsBySymbol(c *fiber.Ctx) error {
 // GetOptionsSignals handles GET /api/options/signals?symbol=NIFTY&limit=10.
 func (h *Handlers) GetOptionsSignals(c *fiber.Ctx) error {
 	sym := strings.ToUpper(strings.TrimSpace(c.Query("symbol", "")))
-	limit, _ := strconv.Atoi(c.Query("limit", "10"))
+	limit := c.QueryInt("limit", 10)
 	if limit <= 0 {
 		limit = 10
 	}
@@ -45,7 +44,7 @@ func (h *Handlers) GetOptionsSignals(c *fiber.Ctx) error {
 func (h *Handlers) GetOptionsTrades(c *fiber.Ctx) error {
 	sym := strings.ToUpper(strings.TrimSpace(c.Query("symbol", "")))
 	status := strings.ToLower(strings.TrimSpace(c.Query("status", "open")))
-	days, _ := strconv.Atoi(c.Query("days", "30"))
+	days := c.QueryInt("days", 30)
 	if days <= 0 {
 		days = 30
 	}
@@ -73,7 +72,7 @@ func (h *Handlers) GetOptionsPerformance(c *fiber.Ctx) error {
 	if sym == "" {
 		sym = "NIFTY"
 	}
-	days, _ := strconv.Atoi(c.Query("days", "30"))
+	days := c.QueryInt("days", 30)
 	if days <= 0 {
 		days = 30
 	}

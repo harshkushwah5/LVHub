@@ -213,14 +213,18 @@ func (b *LVTradeBridge) SendCandidate(ctx context.Context, req OutboundRequest) 
 
 	if err := b.postPayloadWithRetry(ctx, payload); err != nil {
 		if b.store != nil {
-			_ = b.store.UpdateOutboundStatus(ctx, lvhubSignalID, "timeout", "", err.Error())
+			if err := b.store.UpdateOutboundStatus(ctx, lvhubSignalID, "timeout", "", err.Error()); err != nil {
+				b.log.Warn().Err(err).Msg("update outbound status failed")
+			}
 		}
 		b.log.Error().Err(err).Int("lvhub_signal_id", lvhubSignalID).Str("symbol", req.Symbol).Msg("send to lvtrade failed")
 		return lvhubSignalID, err
 	}
 
 	if b.store != nil {
-		_ = b.store.UpdateOutboundStatus(ctx, lvhubSignalID, "sent", "", "")
+		if err := b.store.UpdateOutboundStatus(ctx, lvhubSignalID, "sent", "", ""); err != nil {
+			b.log.Warn().Err(err).Msg("update outbound status failed")
+		}
 	}
 	b.log.Info().Int("lvhub_signal_id", lvhubSignalID).Bool("dry_run", dryRun).Msg("signal sent to lvtrade")
 	return lvhubSignalID, nil
@@ -247,8 +251,8 @@ func (b *LVTradeBridge) postPayloadWithRetry(ctx context.Context, payload Outbou
 		}
 		resp, doErr := b.httpClient.Do(req)
 		if doErr == nil {
-			body, _ := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
+			body, _ := io.ReadAll(resp.Body) // best effort: only used in the error text
+			_ = resp.Body.Close()            // response already read: nothing to do if Close fails
 			if resp.StatusCode < 400 {
 				return nil
 			}

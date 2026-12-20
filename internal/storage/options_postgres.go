@@ -70,7 +70,7 @@ func (s *Store) GetRecentOptionsSignals(ctx context.Context, symbol string, limi
 		); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(rawCtx, &sig.Context)
+		_ = json.Unmarshal(rawCtx, &sig.Context) // a JSON column this service wrote; a bad value leaves the field empty
 		out = append(out, sig)
 	}
 	return out, rows.Err()

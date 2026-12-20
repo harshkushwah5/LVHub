@@ -53,12 +53,16 @@ func (r *RollbackMonitor) OnTradeClosed(ctx context.Context, strategyID int, pnl
 	if streak >= r.maxLosses {
 		strat, err := r.store.GetStrategyByID(ctx, strategyID)
 		if err == nil && strat != nil && strat.Status == "live" {
-			_ = r.store.UpdateStrategyStatus(ctx, strategyID, "paper",
-				fmt.Sprintf("auto-rollback: %d consecutive losses after live promotion", streak))
+			if err := r.store.UpdateStrategyStatus(ctx, strategyID, "paper",
+				fmt.Sprintf("auto-rollback: %d consecutive losses after live promotion", streak)); err != nil {
+				r.log.Warn().Err(err).Msg("update strategy status failed")
+			}
 			if r.tg != nil && r.chatID != "" {
 				msg := fmt.Sprintf("Auto-rollback: Strategy %s (#%d) demoted to paper after %d consecutive losses.",
 					strat.Name, strategyID, streak)
-				_ = r.tg.SendMessage(ctx, r.chatID, msg)
+				if err := r.tg.SendMessage(ctx, r.chatID, msg); err != nil {
+					r.log.Warn().Err(err).Msg("telegram send failed")
+				}
 			}
 			r.log.Warn().Int("strategy_id", strategyID).Int("streak", streak).Msg("strategy auto-reverted to paper")
 		}

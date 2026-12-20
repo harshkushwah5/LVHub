@@ -193,7 +193,7 @@ func scanPaperPositions(rows interface {
 			return nil, err
 		}
 		if len(metaBytes) > 0 {
-			_ = json.Unmarshal(metaBytes, &p.Metadata)
+			_ = json.Unmarshal(metaBytes, &p.Metadata) // a JSON column this service wrote; a bad value leaves the field empty
 		}
 		if p.Metadata == nil {
 			p.Metadata = map[string]any{}

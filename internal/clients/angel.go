@@ -309,7 +309,7 @@ func (c *AngelClient) GetHistoricalCandles(ctx context.Context, exchange, symbol
 		tsStr, _ := row[0].(string)
 		ts, err := time.Parse(time.RFC3339, tsStr)
 		if err != nil {
-			ts, _ = time.Parse("2006-01-02T15:04:05-07:00", tsStr)
+			ts, _ = time.Parse("2006-01-02T15:04:05-07:00", tsStr) // last layout Angel uses; otherwise the zero time
 		}
 		candles = append(candles, Candle{
 			Timestamp: ts,
@@ -386,7 +386,7 @@ func (c *AngelClient) doPost(ctx context.Context, path string, body any, withAut
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer resp.Body.Close() // response already read: nothing to do if Close fails
 		b, err := io.ReadAll(resp.Body)
 		if err != nil {
 			return err

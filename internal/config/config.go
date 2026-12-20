@@ -2,10 +2,13 @@ package config
 
 import (
 	"encoding/base32"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/spf13/viper"
 )
@@ -161,7 +164,12 @@ func Load(configPaths ...string) (*Config, error) {
 		v.SetConfigType("yaml")
 		v.AddConfigPath(".")
 	}
-	_ = v.MergeInConfig()
+	if err := v.MergeInConfig(); err != nil {
+		var notFound viper.ConfigFileNotFoundError
+		if !errors.As(err, &notFound) {
+			log.Warn().Err(err).Msg("config file not read: using defaults and environment")
+		}
+	}
 
 	v.AutomaticEnv()
 	for _, key := range []string{

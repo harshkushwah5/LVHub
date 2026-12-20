@@ -67,11 +67,15 @@ func (g *WeeklyReportGenerator) Generate(ctx context.Context) (map[string]any, e
 	}
 
 	if g.store != nil {
-		_ = g.store.InsertWeeklyReport(ctx, weekStart, now, summary, weeklyPnL, bestStrat, worstStrat)
+		if err := g.store.InsertWeeklyReport(ctx, weekStart, now, summary, weeklyPnL, bestStrat, worstStrat); err != nil {
+			g.log.Warn().Err(err).Msg("insert weekly report failed")
+		}
 	}
 	if g.tg != nil && g.chatID != "" {
 		msg := fmt.Sprintf("Weekly Report (%s..%s): PnL=₹%.2f, Best=%s, Worst=%s", weekStart.Format("2006-01-02"), now.Format("2006-01-02"), weeklyPnL, bestStrat, worstStrat)
-		_ = g.tg.SendMessage(ctx, g.chatID, msg)
+		if err := g.tg.SendMessage(ctx, g.chatID, msg); err != nil {
+			g.log.Warn().Err(err).Msg("telegram send failed")
+		}
 	}
 	return summary, nil
 }

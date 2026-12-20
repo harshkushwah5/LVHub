@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/harshkushwah5/LVHub/internal/storage"
 )
 
@@ -16,7 +18,11 @@ func (b *Bot) cmdPaperOpen(ctx context.Context, chatID int64, parts []string) st
 	if b.paperTrader != nil {
 		positions = b.paperTrader.GetOpenPositions()
 	} else if b.store != nil {
-		positions, _ = b.store.GetOpenPaperPositions(ctx)
+		var positionsErr error
+		positions, positionsErr = b.store.GetOpenPaperPositions(ctx)
+		if positionsErr != nil {
+			log.Warn().Err(positionsErr).Msg("get open paper positions failed")
+		}
 	}
 	if len(positions) == 0 {
 		return "No open paper positions."

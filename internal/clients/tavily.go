@@ -94,7 +94,7 @@ func (c *TavilyClient) doSearch(ctx context.Context, payload map[string]any) ([]
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() // response already read: nothing to do if Close fails
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
