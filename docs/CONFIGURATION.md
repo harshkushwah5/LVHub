@@ -1,33 +1,33 @@
-# LVHub Configuration Guide
+# LVHub configuration
 
-LVHub resolves runtime settings using Pydantic validation with the following precedence (highest wins):
+`config.Load` (in `internal/config`) builds the settings in this order, later wins:
 
-1. **Process Environment Variables** (`os.environ`)
-2. **`.env` file** (local secrets, gitignored)
-3. **`config/settings.yaml`** (committed non-secret defaults)
-4. **Pydantic field defaults** in `src/config.py`
+1. Defaults in the code.
+2. `config.yaml` in the working directory. If it exists but cannot be read, LVHub logs a warning and
+   carries on with defaults and the environment.
+3. Environment variables (secrets and a few switches; the list is in `config.Load`).
 
-## `config/settings.yaml` Reference
+Secrets come only from the environment (`.env` locally, never committed; `.env.example` lists the
+keys). See the README for what each key is for.
 
-| Key | Default | Description |
-|---|---|---|
-| `app_name` | `lvtrade-research` | Service identifier |
-| `app_env` | `development` | `development` or `production` (enforces `X-API-Key` header in production) |
-| `log_level` | `INFO` | Root logger level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
-| `lvhub_db_path` | `data/lvhub_research.db` | SQLite fallback path when `DATABASE_URL` is unset |
-| `min_sample_size` | `20` | Gate 1 minimum sample size |
-| `min_significance_p_value` | `0.05` | Gate 1 statistical significance threshold |
-| `tavily_cache_ttl_seconds` | `300` | In-memory TTL cache duration for Tavily queries |
-| `openai_model` | `gpt-4o-mini` | OpenAI model for summarization and sentiment classification |
-| `polling_interval_seconds` | `60` | Scheduler polling interval |
-| `historical_agent_enabled` | `true` | Toggle Historical Data Agent |
-| `strategy_agent_enabled` | `true` | Toggle Strategy Testing Agent |
+## `config.yaml` sections
 
-## Secret Environment Variables (`.env`)
+| Section | What it sets |
+| :--- | :--- |
+| `strategies` | Strategies the `strategy_tester` agent runs (name, candle interval, sessions) |
+| `risk` | `max_capital`, `max_per_position`, `max_positions`, `max_risk_per_trade`, `daily_loss_limit`. Enforced by the release gate and again at paper entry; frozen in `config/frozen_risk.json` |
+| `server` | `port` (8080) |
+| `realtime` | Quote feed and OI monitor settings |
+| `smart_entry`, `smart_exit` | Entry filters and exit rules |
+| `reports` | Daily and weekly report settings |
+| `paper_trading` | `enabled`, `target_risk_multiple`, `max_concurrent_positions` (composer positions; frozen with the risk limits) |
+| `composer`, `composer_automation` | Strategy composer and its generation, overfitting, rollback and cost-guard settings |
+| `backfill` | Backfill defaults, including the LVTrade data path |
+| `lvtrade_bridge` | `enabled`, `dry_run`: a ceiling on `LVTRADE_BRIDGE_ENABLED` / `LVTRADE_BRIDGE_DRY_RUN`. It can turn the bridge off or into dry run, never on |
+| `agents` | `<name>.min_interval_minutes`: how long an agent's fresh report is reused (`news_sentiment`, `strategy_tester`) |
+| `consensus` | `mode`: `equal` (live) or `scored`. Frozen with the risk limits |
 
-Never commit `.env`. Use `.env.example` as a template:
-- `DATABASE_URL`: PostgreSQL connection string (e.g., `postgresql://postgres:PASSWORD@localhost:5432/lvhub`)
-- `TAVILY_API_KEY`: Tavily Search API key
-- `OPENAI_API_KEY`: OpenAI API key
-- `LVTRADE_DB_PATH`: Read-only path to LVTrade's SQLite database
-- `BOT_SHARED_API_KEY`: Shared secret for `X-API-Key` in production
+## Changing a risk limit or the consensus mode
+
+Edit `config.yaml`, then run `bin\lvhub.exe freeze-risk --reason "<why>"` (add
+`--allow-looser-risk` for a higher value). Without that, a looser value stops LVHub from starting.

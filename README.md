@@ -10,7 +10,7 @@ LVHub is the research and signal hub for **LVTrade**. It is a single Go service 
 
 | Path | What it holds |
 | :--- | :--- |
-| `cmd/lvhub/` | The `lvhub` binary (`serve`, `run`, `migrate`, `backfill`) |
+| `cmd/lvhub/` | The `lvhub` binary: `main.go` plus one file per subcommand |
 | `internal/manager/` | Research cycle: agent consensus, option pricing, gate, paper entry, bridge |
 | `internal/gate/` | Release gate (capital, per-position, risk-per-trade, daily-loss, position limits) |
 | `internal/bridge/` | LVTrade bridge: outbound signals and inbound callbacks |
@@ -18,9 +18,13 @@ LVHub is the research and signal hub for **LVTrade**. It is a single Go service 
 | `internal/storage/` | PostgreSQL storage and migrations |
 | `internal/composer/`, `internal/learning/` | Strategy composer and learning loop |
 | `internal/paper/`, `internal/risk/`, `internal/exit/` | Paper trader, risk manager, smart exits |
+| `internal/agents/`, `internal/scorecard/`, `internal/decisions/` | Research agents, agent scorecard, pending-decision status |
+| `internal/bot/` | Telegram commands |
 | `config.yaml` | Non-secret settings: risk limits, server port, realtime feeds |
 | `.env` | Secrets (gitignored). Start from `.env.example` |
 | `deploy/`, `scripts/` | Server setup, systemd, backups, Windows Task Scheduler setup |
+
+The packages, the research cycle and where state lives are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -47,6 +51,10 @@ On Windows, build with `powershell -File scripts\build.ps1`. It writes `bin\lvhu
 | `lvhub run` | Runs one research cycle and prints the consensus and gate decision as JSON |
 | `lvhub migrate` | Applies database migrations |
 | `lvhub backfill -type candles\|bhavcopy\|vix\|sector\|iv-compute\|all\|lvtrade-import` | Historical backfill (`-symbol`, `-tf`, `-from`, `-to`, `-lvtrade-path`) |
+| `lvhub scorecard [--days N]` | Prints the agent scorecard |
+| `lvhub export-options --symbol S --from D --to D --out F` | Writes stored option chain snapshots to CSV |
+| `lvhub decisions-status [--json]` | Says whether each pending decision's precondition is met (reads only) |
+| `lvhub freeze-risk --reason TEXT [--allow-looser-risk]` | Freezes the current risk limits and consensus mode |
 
 Health check: `GET http://localhost:8080/api/health` (no login, no secrets) returns `status` (`healthy`, or `degraded` when the market is open and no research cycle has completed for 12 minutes), `build`, `started_at`, `market_open`, `last_cycle_at`, `last_cycle_age_seconds`, `cycles_today`, `last_cycle_error`, per-agent last success and last error, `postgres_ok`, `bridge_enabled`, `bridge_dry_run` and `consensus_mode`. LVTrade's watchdog polls it.
 
@@ -87,7 +95,7 @@ Telegram (best effort, never blocks a cycle): one message at start (build, bridg
 
 Risk limits live in `config.yaml` under `risk:` (`max_capital`, `max_per_position`, `max_positions`, `max_risk_per_trade`, `daily_loss_limit`). The release gate enforces them on every candidate; options are sized in whole lots, and a candidate whose single lot breaks a limit is rejected.
 
-More detail: [docs/CONFIGURATION.md](docs/CONFIGURATION.md), [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md), [docs/security.md](docs/security.md). Some of these docs still describe the Python version.
+More detail: [docs/CONFIGURATION.md](docs/CONFIGURATION.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md), [docs/security.md](docs/security.md).
 
 ---
 
@@ -108,16 +116,19 @@ All routes are under `/api`. A few useful ones:
 | `GET` | `/api/reports/daily`, `/api/reports/weekly` | Reports |
 | `GET` | `/api/events/stream` | Server-sent events |
 
-See `internal/api/` for the full list.
+See `internal/api/server.go` for the full list. State-changing routes need an admin: Cloudflare Access with an admin email when it is configured, otherwise a direct loopback caller.
 
 ---
 
 ## Tests and CI
 
 ```bash
+gofmt -l .
 go vet ./...
 go test ./...
 ```
+
+The golden tests (`internal/{agents,manager,gate,paper,scorecard}/golden_test.go`) pin the decisions, and `internal/api/routes_test.go` pins the route list; a change to either shows up as a failing test.
 
 CI (`.github/workflows/ci.yml`) checks `gofmt`, then runs `go vet`, `go build`, `go test` and `staticcheck`, and builds the Docker image after they pass. `.github/workflows/security.yml` runs `govulncheck`.
 
