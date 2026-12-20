@@ -1,0 +1,10 @@
+{
+  "allowed": "",
+  "kill_switch": "kill switch active: daily loss",
+  "limits_unset": "risk limits not configured",
+  "lot_unknown": "lot size unknown",
+  "no_premium": "premium 0.00 \u003c= 0",
+  "position_over_cap": "max_per_position: 90.00 x 75 = 6750.00 \u003e 6500.00",
+  "risk_over_limit": "max_risk_per_trade: (80.00 - 56.00) x 75 = 1800.00 \u003e 750.00",
+  "stop_above_premium": "stop 85.00 must be above 0 and below premium 80.00"
+}

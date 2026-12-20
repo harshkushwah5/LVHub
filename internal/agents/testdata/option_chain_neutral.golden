@@ -1,0 +1,49 @@
+{
+  "analysis": {
+    "symbol": "NIFTY",
+    "spot": 24000,
+    "total_call_oi": 2900000,
+    "total_put_oi": 2900000,
+    "max_call_oi_strike": 24300,
+    "max_put_oi_strike": 23700,
+    "wall_skew": 0,
+    "buildup": "neutral",
+    "oi_flow": 0,
+    "atm_iv": 13.5,
+    "iv_skew": 0,
+    "iv_percentile": 50,
+    "iv_rich": false,
+    "oi_pcr": 1,
+    "volume_pcr": 1,
+    "pcr_trend": "flat",
+    "max_pain": 24000,
+    "max_pain_active": true,
+    "score": 0,
+    "direction": "neutral",
+    "confidence": 0
+  },
+  "signal": {
+    "id": 0,
+    "symbol": "NIFTY",
+    "direction": "WAIT",
+    "confidence": 0,
+    "strike": 0,
+    "expiry": "2026-12-22T15:30:00+05:30",
+    "premium": 0,
+    "lot_size": 75,
+    "stop_loss": 0,
+    "reason": "insufficient confluence",
+    "context": {
+      "buildup": "neutral",
+      "iv_pct": 50,
+      "iv_rich": false,
+      "lot_size": 75,
+      "max_pain": 24000,
+      "max_pain_active": true,
+      "oi_flow": 0,
+      "pcr": 1,
+      "wall_skew": 0
+    },
+    "created_at": "0001-01-01T00:00:00Z"
+  }
+}

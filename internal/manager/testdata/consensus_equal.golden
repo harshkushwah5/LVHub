@@ -1,0 +1,123 @@
+{
+  "empty_and_nil": {
+    "reports": null,
+    "signals": null,
+    "consensus_reached": false,
+    "direction": "neutral",
+    "avg_confidence": 0,
+    "agree_count": 0,
+    "timestamp": "0001-01-01T00:00:00Z"
+  },
+  "three_bearish_low_confidence": {
+    "reports": null,
+    "signals": [
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bearish",
+        "strength": 0.5
+      },
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bearish",
+        "strength": 0.55
+      },
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bearish",
+        "strength": 0.6
+      }
+    ],
+    "consensus_reached": false,
+    "direction": "bearish",
+    "avg_confidence": 0.55,
+    "agree_count": 3,
+    "timestamp": "0001-01-01T00:00:00Z"
+  },
+  "three_bullish_confident": {
+    "reports": null,
+    "signals": [
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bullish",
+        "strength": 0.7
+      },
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bullish",
+        "strength": 0.65
+      },
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bullish",
+        "strength": 0.6
+      },
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "neutral",
+        "strength": 0.5
+      }
+    ],
+    "consensus_reached": true,
+    "direction": "bullish",
+    "avg_confidence": 0.65,
+    "agree_count": 3,
+    "timestamp": "0001-01-01T00:00:00Z"
+  },
+  "tie": {
+    "reports": null,
+    "signals": [
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bullish",
+        "strength": 0.8
+      },
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bearish",
+        "strength": 0.8
+      }
+    ],
+    "consensus_reached": false,
+    "direction": "neutral",
+    "avg_confidence": 0,
+    "agree_count": 1,
+    "timestamp": "0001-01-01T00:00:00Z"
+  },
+  "two_against_one": {
+    "reports": null,
+    "signals": [
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bullish",
+        "strength": 0.9
+      },
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bullish",
+        "strength": 0.9
+      },
+      {
+        "type": "direction",
+        "symbol": "NIFTY",
+        "direction": "bearish",
+        "strength": 0.8
+      }
+    ],
+    "consensus_reached": false,
+    "direction": "bullish",
+    "avg_confidence": 0.9,
+    "agree_count": 2,
+    "timestamp": "0001-01-01T00:00:00Z"
+  }
+}

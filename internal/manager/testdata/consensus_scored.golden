@@ -1,0 +1,54 @@
+{
+  "one_disagrees": {
+    "score": 0.25,
+    "direction": "bullish",
+    "reached": false,
+    "agree": 2,
+    "disagree": 1,
+    "weights": {
+      "market_trend": 0.2,
+      "mtf": 0.1,
+      "news_sentiment": 0,
+      "options_chain": 0.15
+    },
+    "directions": {
+      "market_trend": "bullish",
+      "mtf": "bearish",
+      "options_chain": "bullish"
+    }
+  },
+  "two_agree": {
+    "score": 0.35,
+    "direction": "bullish",
+    "reached": true,
+    "agree": 2,
+    "disagree": 0,
+    "weights": {
+      "market_trend": 0.2,
+      "mtf": 0.1,
+      "news_sentiment": 0,
+      "options_chain": 0.15
+    },
+    "directions": {
+      "market_trend": "bullish",
+      "mtf": "neutral",
+      "options_chain": "bullish"
+    }
+  },
+  "zero_weight": {
+    "score": 0,
+    "direction": "neutral",
+    "reached": false,
+    "agree": 0,
+    "disagree": 0,
+    "weights": {
+      "market_trend": 0.2,
+      "mtf": 0.1,
+      "news_sentiment": 0,
+      "options_chain": 0.15
+    },
+    "directions": {
+      "news_sentiment": "bearish"
+    }
+  }
+}

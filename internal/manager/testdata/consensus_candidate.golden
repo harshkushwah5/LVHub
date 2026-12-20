@@ -1,0 +1,50 @@
+{
+  "fallback_pricing": {
+    "symbol": "NIFTY",
+    "direction": "bullish",
+    "strategy": "consensus",
+    "entry_price": 120,
+    "stop_loss": 84,
+    "target": 168,
+    "qty": 65,
+    "position_size": 7800,
+    "confidence": 0.6,
+    "lot_size": 65
+  },
+  "from_signal": {
+    "symbol": "NIFTY",
+    "direction": "bullish",
+    "strategy": "consensus",
+    "entry_price": 86.41,
+    "stop_loss": 60.49,
+    "target": 120.97,
+    "qty": 75,
+    "position_size": 6480.75,
+    "confidence": 0.7,
+    "lot_size": 75
+  },
+  "nothing_available": {
+    "symbol": "NIFTY",
+    "direction": "bearish",
+    "strategy": "consensus",
+    "entry_price": 100,
+    "stop_loss": 70,
+    "target": 140,
+    "qty": 65,
+    "position_size": 6500,
+    "confidence": 0.6,
+    "lot_size": 65
+  },
+  "signal_bad_stop": {
+    "symbol": "NIFTY",
+    "direction": "bearish",
+    "strategy": "consensus",
+    "entry_price": 90,
+    "stop_loss": 63,
+    "target": 126,
+    "qty": 75,
+    "position_size": 6750,
+    "confidence": 0.65,
+    "lot_size": 75
+  }
+}
