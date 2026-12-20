@@ -121,11 +121,6 @@ func (b *Bot) AttachBridge(br *bridge.LVTradeBridge) {
 	b.lvBridge = br
 }
 
-// SetBacktestRunner attaches a callback for /backtest <strategy>.
-func (b *Bot) SetBacktestRunner(fn func(ctx context.Context, strategy string) string) {
-	b.backtestFn = fn
-}
-
 // Start runs long polling for updates until ctx is cancelled.
 func (b *Bot) Start(ctx context.Context) {
 	if b.client == nil {
@@ -196,11 +191,6 @@ func isDestructiveTelegramCmd(text string) bool {
 		return len(parts) >= 2 && strings.EqualFold(parts[1], "remove")
 	}
 	return false
-}
-
-// HandleCommand processes Week 1 + Week 2 + Week 3 + Week 4 Telegram commands.
-func (b *Bot) HandleCommand(ctx context.Context, text string) string {
-	return b.HandleCommandForChat(ctx, 0, text)
 }
 
 // HandleCommandForChat processes Telegram commands with per-chat challenge-response state.

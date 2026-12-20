@@ -130,38 +130,3 @@ func WriteOptionsCSV(rows []storage.OptionsSnapshotRow, w io.Writer) error {
 	cw.Flush()
 	return cw.Error()
 }
-
-// OptionKey identifies one contract across cycles: expiry date, strike and option type.
-type OptionKey struct {
-	Expiry     string
-	Strike     float64
-	OptionType string
-}
-
-// KeyOf returns a row's join key.
-func KeyOf(r storage.OptionsSnapshotRow) OptionKey {
-	return OptionKey{Expiry: r.Expiry.Format("2006-01-02"), Strike: r.Strike, OptionType: r.OptionType}
-}
-
-// OptionPair is one contract seen in two consecutive cycles.
-type OptionPair struct {
-	Key  OptionKey
-	Prev storage.OptionsSnapshotRow
-	Cur  storage.OptionsSnapshotRow
-}
-
-// JoinCycles matches each contract of cur with the same (expiry, strike, option type) in prev, the
-// way the options agent measures OI flow. Contracts in only one of the two cycles are left out.
-func JoinCycles(prev, cur []storage.OptionsSnapshotRow) []OptionPair {
-	byKey := make(map[OptionKey]storage.OptionsSnapshotRow, len(prev))
-	for _, p := range prev {
-		byKey[KeyOf(p)] = p
-	}
-	var out []OptionPair
-	for _, c := range cur {
-		if p, ok := byKey[KeyOf(c)]; ok {
-			out = append(out, OptionPair{Key: KeyOf(c), Prev: p, Cur: c})
-		}
-	}
-	return out
-}

@@ -89,19 +89,6 @@ type MarketBreadth struct {
 	CapturedAt    time.Time `json:"captured_at"`
 }
 
-// NewsEvent represents a row in news_events.
-type NewsEvent struct {
-	ID              int64     `json:"id"`
-	EventType       string    `json:"event_type"`
-	Headline        string    `json:"headline"`
-	ImpactScore     float64   `json:"impact_score"`
-	AffectedSymbols []string  `json:"affected_symbols"`
-	Source          string    `json:"source"`
-	SourceWeight    float64   `json:"source_weight"`
-	PublishedAt     time.Time `json:"published_at"`
-	CapturedAt      time.Time `json:"captured_at"`
-}
-
 // WatchlistItem represents a row in watchlist.
 type WatchlistItem struct {
 	ID          int64     `json:"id"`
@@ -126,25 +113,6 @@ func (s *Store) InsertPatternObservation(ctx context.Context, patternType string
 		patternType, string(raw), outcome, pnl,
 	)
 	return err
-}
-
-// GetPatternStats aggregates win_rate, avg_pnl, and sample_count for patternType.
-func (s *Store) GetPatternStats(ctx context.Context, patternType string) (*PatternStats, error) {
-	var st PatternStats
-	st.PatternType = patternType
-	err := s.Pool.QueryRow(
-		ctx,
-		`SELECT
-			COALESCE(AVG(CASE WHEN outcome = 'win' THEN 100.0 ELSE 0.0 END), 0),
-			COALESCE(AVG(pnl), 0),
-			COUNT(*)
-		 FROM pattern_observations WHERE pattern_type = $1`,
-		patternType,
-	).Scan(&st.WinRate, &st.AvgPnL, &st.SampleCount)
-	if err != nil {
-		return nil, err
-	}
-	return &st, nil
 }
 
 // QueryPatterns finds pattern observations matching conditions using JSONB @>.
@@ -327,19 +295,6 @@ func (s *Store) EndTest(ctx context.Context, testID int, winner string) error {
 	return err
 }
 
-// InsertSectorData inserts a sector snapshot row.
-func (s *Store) InsertSectorData(ctx context.Context, data SectorData) error {
-	gainers, _ := json.Marshal(data.TopGainers)
-	losers, _ := json.Marshal(data.TopLosers)
-	_, err := s.Pool.Exec(
-		ctx,
-		`INSERT INTO sector_data (sector_name, index_value, change_pct, volume, top_gainers, top_losers)
-		 VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`,
-		data.SectorName, data.IndexValue, data.ChangePct, data.Volume, string(gainers), string(losers),
-	)
-	return err
-}
-
 // GetLatestSectors returns the most recent snapshot per sector.
 func (s *Store) GetLatestSectors(ctx context.Context) ([]SectorData, error) {
 	rows, err := s.Pool.Query(
@@ -365,46 +320,6 @@ func (s *Store) GetLatestSectors(ctx context.Context) ([]SectorData, error) {
 	return out, rows.Err()
 }
 
-// GetSectorHistory returns recent sector snapshots over the last N days.
-func (s *Store) GetSectorHistory(ctx context.Context, sectorName string, days int) ([]SectorData, error) {
-	if days <= 0 {
-		days = 20
-	}
-	cutoff := time.Now().UTC().AddDate(0, 0, -days)
-	rows, err := s.Pool.Query(
-		ctx,
-		`SELECT id, sector_name, index_value, change_pct, volume, top_gainers, top_losers, captured_at
-		 FROM sector_data WHERE sector_name = $1 AND captured_at >= $2 ORDER BY captured_at DESC`,
-		sectorName, cutoff,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []SectorData
-	for rows.Next() {
-		var d SectorData
-		var gRaw, lRaw []byte
-		if err := rows.Scan(&d.ID, &d.SectorName, &d.IndexValue, &d.ChangePct, &d.Volume, &gRaw, &lRaw, &d.CapturedAt); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(gRaw, &d.TopGainers)
-		_ = json.Unmarshal(lRaw, &d.TopLosers)
-		out = append(out, d)
-	}
-	return out, rows.Err()
-}
-
-// UpsertSRLevel inserts a support/resistance level.
-func (s *Store) UpsertSRLevel(ctx context.Context, symbol, levelType string, price float64, timeframe string) error {
-	_, err := s.Pool.Exec(
-		ctx,
-		`INSERT INTO support_resistance_levels (symbol, level_type, price, timeframe) VALUES ($1, $2, $3, $4)`,
-		symbol, levelType, price, timeframe,
-	)
-	return err
-}
-
 // GetSRLevels returns S/R levels for symbol ordered by strength desc.
 func (s *Store) GetSRLevels(ctx context.Context, symbol string) ([]SRLevel, error) {
 	rows, err := s.Pool.Query(
@@ -428,23 +343,6 @@ func (s *Store) GetSRLevels(ctx context.Context, symbol string) ([]SRLevel, erro
 	return out, rows.Err()
 }
 
-// IncrementSRStrength increments touch strength on an existing S/R level.
-func (s *Store) IncrementSRStrength(ctx context.Context, levelID int) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE support_resistance_levels SET strength = strength + 1 WHERE id = $1`, levelID)
-	return err
-}
-
-// InsertBreadth inserts a market_breadth row.
-func (s *Store) InsertBreadth(ctx context.Context, b MarketBreadth) error {
-	_, err := s.Pool.Exec(
-		ctx,
-		`INSERT INTO market_breadth (advances, declines, unchanged, advance_volume, decline_volume, new_highs, new_lows)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		b.Advances, b.Declines, b.Unchanged, b.AdvanceVolume, b.DeclineVolume, b.NewHighs, b.NewLows,
-	)
-	return err
-}
-
 // GetLatestBreadth returns the latest market_breadth row.
 func (s *Store) GetLatestBreadth(ctx context.Context) (*MarketBreadth, error) {
 	var b MarketBreadth
@@ -457,67 +355,6 @@ func (s *Store) GetLatestBreadth(ctx context.Context) (*MarketBreadth, error) {
 		return nil, err
 	}
 	return &b, nil
-}
-
-// InsertNewsEvent persists a classified news event.
-func (s *Store) InsertNewsEvent(ctx context.Context, ev NewsEvent) error {
-	_, err := s.Pool.Exec(
-		ctx,
-		`INSERT INTO news_events (event_type, headline, impact_score, affected_symbols, source, source_weight, published_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		ev.EventType, ev.Headline, ev.ImpactScore, ev.AffectedSymbols, ev.Source, ev.SourceWeight, ev.PublishedAt,
-	)
-	return err
-}
-
-// GetRecentEvents returns news events captured in the last N hours.
-func (s *Store) GetRecentEvents(ctx context.Context, hours int) ([]NewsEvent, error) {
-	if hours <= 0 {
-		hours = 24
-	}
-	cutoff := time.Now().UTC().Add(-time.Duration(hours) * time.Hour)
-	rows, err := s.Pool.Query(
-		ctx,
-		`SELECT id, event_type, headline, impact_score, affected_symbols, source, source_weight, published_at, captured_at
-		 FROM news_events WHERE captured_at >= $1 ORDER BY captured_at DESC`,
-		cutoff,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanNewsEvents(rows)
-}
-
-// GetEventsByType returns news events of eventType since `since`.
-func (s *Store) GetEventsByType(ctx context.Context, eventType string, since time.Time) ([]NewsEvent, error) {
-	rows, err := s.Pool.Query(
-		ctx,
-		`SELECT id, event_type, headline, impact_score, affected_symbols, source, source_weight, published_at, captured_at
-		 FROM news_events WHERE event_type = $1 AND captured_at >= $2 ORDER BY captured_at DESC`,
-		eventType, since,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanNewsEvents(rows)
-}
-
-func scanNewsEvents(rows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-}) ([]NewsEvent, error) {
-	var out []NewsEvent
-	for rows.Next() {
-		var ev NewsEvent
-		if err := rows.Scan(&ev.ID, &ev.EventType, &ev.Headline, &ev.ImpactScore, &ev.AffectedSymbols, &ev.Source, &ev.SourceWeight, &ev.PublishedAt, &ev.CapturedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, ev)
-	}
-	return out, rows.Err()
 }
 
 // AddToWatchlist inserts or reactivates a symbol in watchlist.
@@ -562,10 +399,4 @@ func (s *Store) GetActiveWatchlist(ctx context.Context) ([]WatchlistItem, error)
 		out = append(out, it)
 	}
 	return out, rows.Err()
-}
-
-// UpdateWatchlistNotes updates notes for a watchlist symbol.
-func (s *Store) UpdateWatchlistNotes(ctx context.Context, symbol, notes string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE watchlist SET notes = $1 WHERE symbol = $2`, notes, symbol)
-	return err
 }

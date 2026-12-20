@@ -60,7 +60,9 @@ func TestLVTradeBridgeRetriesAndBackoff(t *testing.T) {
 	br := NewLVTradeBridge(srv.URL, srv.Client(), nil)
 	br.sleepFn = func(d time.Duration) { sleeps = append(sleeps, d) }
 
-	err := br.SendShadowSignal(context.Background(), ShadowSignalPayload{
+	br.Configure("http://localhost:8080", true, true, zerolog.Nop())
+
+	_, err := br.SendCandidate(context.Background(), OutboundRequest{
 		Symbol: "NIFTY", Direction: "bullish", Strategy: "consensus", EntryPrice: 100, StopLoss: 80, Target: 140, Confidence: 0.8,
 	})
 	require.NoError(t, err)
@@ -68,9 +70,10 @@ func TestLVTradeBridgeRetriesAndBackoff(t *testing.T) {
 	assert.Equal(t, []time.Duration{1 * time.Second, 2 * time.Second}, sleeps)
 }
 
-func TestLVTradeBridgeSendSignalModesAndOutboundPersistence(t *testing.T) {
+func TestLVTradeBridgeSendCandidateModesAndOutboundPersistence(t *testing.T) {
 	ctx := context.Background()
-	sig := storage.OptionsSignal{ID: 55, Symbol: "NIFTY", Direction: "CE", Premium: 140, StopLoss: 98, Confidence: 78}
+	sig := OutboundRequest{SourceOptionsSignalID: 55, SourcePaperPositionID: 9, Symbol: "NIFTY", Direction: "CE", OptionType: "CE",
+		EntryPrice: 140, StopLoss: 98, Target: 224, Lots: 1, Confidence: 78}
 
 	// 1. Bridge disabled -> no HTTP call, returns 0
 	var calls atomic.Int32
@@ -91,14 +94,14 @@ func TestLVTradeBridgeSendSignalModesAndOutboundPersistence(t *testing.T) {
 	br.sleepFn = func(time.Duration) {}
 	br.Configure("http://localhost:8080", false, true, zerolog.Nop())
 
-	id, err := br.SendSignal(ctx, sig, 9)
+	id, err := br.SendCandidate(ctx, sig)
 	require.NoError(t, err)
 	assert.Equal(t, 0, id)
 	assert.Equal(t, int32(0), calls.Load())
 
 	// 2. Bridge enabled + dry_run=true -> HTTP called with dry_run=true
 	br.SetEnabled(true)
-	id2, err := br.SendSignal(ctx, sig, 9)
+	id2, err := br.SendCandidate(ctx, sig)
 	require.NoError(t, err)
 	assert.Equal(t, 1, id2)
 	assert.Equal(t, int32(1), calls.Load())
@@ -108,7 +111,7 @@ func TestLVTradeBridgeSendSignalModesAndOutboundPersistence(t *testing.T) {
 	br.SetDryRun(false)
 	failSig := sig
 	failSig.Symbol = "FAIL"
-	id3, err := br.SendSignal(ctx, failSig, 10)
+	id3, err := br.SendCandidate(ctx, failSig)
 	require.Error(t, err)
 	assert.Equal(t, 2, id3)
 	assert.Equal(t, "timeout", st.statuses[id3])

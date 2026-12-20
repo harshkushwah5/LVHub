@@ -66,27 +66,6 @@ func (pt *PatternTracker) RecordTrade(ctx context.Context, tr TradeResult) error
 	return nil
 }
 
-// QueryWinRate queries matching pattern observations via PostgreSQL JSONB @>.
-func (pt *PatternTracker) QueryWinRate(ctx context.Context, conditions map[string]any) (float64, int, error) {
-	if pt.store == nil {
-		return 0, 0, nil
-	}
-	obs, err := pt.store.QueryPatterns(ctx, conditions)
-	if err != nil {
-		return 0, 0, err
-	}
-	if len(obs) == 0 {
-		return 0, 0, nil
-	}
-	var wins int
-	for _, o := range obs {
-		if o.Outcome == "win" {
-			wins++
-		}
-	}
-	return (float64(wins) / float64(len(obs))) * 100.0, len(obs), nil
-}
-
 // GetTopPatterns groups observations by pattern_type, filters by minSamples, and sorts by win_rate * avg_pnl DESC.
 func (pt *PatternTracker) GetTopPatterns(ctx context.Context, minSamples int) ([]storage.PatternStats, error) {
 	if pt.store == nil {

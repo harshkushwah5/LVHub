@@ -76,27 +76,6 @@ func (s *Store) GetRecentOptionsSignals(ctx context.Context, symbol string, limi
 	return out, rows.Err()
 }
 
-// GetOptionsSignalByID fetches a single OptionsSignal by primary key.
-func (s *Store) GetOptionsSignalByID(ctx context.Context, id int) (*OptionsSignal, error) {
-	var sig OptionsSignal
-	var rawCtx []byte
-	err := s.Pool.QueryRow(
-		ctx,
-		`SELECT id, symbol, direction, confidence, strike, COALESCE(expiry, '1970-01-01'::date),
-		        premium, lot_size, stop_loss, COALESCE(reason, ''), context, created_at
-		 FROM options_signals WHERE id = $1`,
-		id,
-	).Scan(
-		&sig.ID, &sig.Symbol, &sig.Direction, &sig.Confidence, &sig.Strike, &sig.Expiry,
-		&sig.Premium, &sig.LotSize, &sig.StopLoss, &sig.Reason, &rawCtx, &sig.CreatedAt,
-	)
-	if err != nil {
-		return nil, err
-	}
-	_ = json.Unmarshal(rawCtx, &sig.Context)
-	return &sig, nil
-}
-
 // InsertOptionsTrade inserts a new trade row into options_trades.
 func (s *Store) InsertOptionsTrade(ctx context.Context, trade OptionsTrade) (int, error) {
 	if trade.Status == "" {

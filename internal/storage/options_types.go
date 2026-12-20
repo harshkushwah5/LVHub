@@ -2,9 +2,6 @@ package storage
 
 import "time"
 
-// OptionsSnapshot aliases OptionsSnapshotRow for Week 4 enriched options chain snapshots.
-type OptionsSnapshot = OptionsSnapshotRow
-
 // OptionsSignal represents an actionable or WAIT signal in options_signals.
 type OptionsSignal struct {
 	ID         int                    `json:"id"`

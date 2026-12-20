@@ -14,10 +14,9 @@ import (
 
 // CFAccess validates Cloudflare Access JWT assertions (Cf-Access-Jwt-Assertion).
 type CFAccess struct {
-	teamDomain string
-	audience   string
-	jwks       keyfunc.Keyfunc
-	audit      *audit.Logger
+	audience string
+	jwks     keyfunc.Keyfunc
+	audit    *audit.Logger
 }
 
 // NewCFAccess initializes CFAccess using Cloudflare Access's JWKS endpoint.

@@ -1,11 +1,5 @@
 package timeframe
 
-import (
-	"math"
-
-	"github.com/harshkushwah5/LVHub/internal/clients"
-)
-
 // EMA computes standard Exponential Moving Average series.
 func EMA(values []float64, period int) []float64 {
 	n := len(values)
@@ -85,83 +79,4 @@ func MACD(closes []float64, fast, slow, signal int) (macdLine, signalLine, histo
 		histogram[i] = macdLine[i] - signalLine[i]
 	}
 	return macdLine, signalLine, histogram
-}
-
-// VWAP computes cumulative session VWAP series.
-func VWAP(candles []clients.Candle) []float64 {
-	out := make([]float64, len(candles))
-	var pvSum, volSum float64
-	for i, c := range candles {
-		typ := (c.High + c.Low + c.Close) / 3.0
-		pvSum += typ * float64(c.Volume)
-		volSum += float64(c.Volume)
-		if volSum > 0 {
-			out[i] = pvSum / volSum
-		} else {
-			out[i] = c.Close
-		}
-	}
-	return out
-}
-
-// ATR computes Average True Range series.
-func ATR(candles []clients.Candle, period int) []float64 {
-	n := len(candles)
-	out := make([]float64, n)
-	if n < 2 || period <= 0 {
-		return out
-	}
-	trs := make([]float64, n)
-	for i := 1; i < n; i++ {
-		hi, lo, prev := candles[i].High, candles[i].Low, candles[i-1].Close
-		trs[i] = math.Max(hi-lo, math.Max(math.Abs(hi-prev), math.Abs(lo-prev)))
-	}
-	var sum float64
-	limit := period
-	if limit >= n {
-		limit = n - 1
-	}
-	for i := 1; i <= limit; i++ {
-		sum += trs[i]
-	}
-	atr := sum / float64(limit)
-	out[limit] = atr
-	for i := limit + 1; i < n; i++ {
-		atr = (atr*float64(period-1) + trs[i]) / float64(period)
-		out[i] = atr
-	}
-	return out
-}
-
-// Bollinger computes upper, middle, and lower Bollinger Bands.
-func Bollinger(closes []float64, period int, stdDev float64) (upper, middle, lower []float64) {
-	n := len(closes)
-	upper = make([]float64, n)
-	middle = make([]float64, n)
-	lower = make([]float64, n)
-	if n == 0 || period <= 0 {
-		return
-	}
-	for i := 0; i < n; i++ {
-		start := i - period + 1
-		if start < 0 {
-			start = 0
-		}
-		cnt := float64(i - start + 1)
-		var sum float64
-		for j := start; j <= i; j++ {
-			sum += closes[j]
-		}
-		mean := sum / cnt
-		var ss float64
-		for j := start; j <= i; j++ {
-			d := closes[j] - mean
-			ss += d * d
-		}
-		sd := math.Sqrt(ss / cnt)
-		middle[i] = mean
-		upper[i] = mean + stdDev*sd
-		lower[i] = mean - stdDev*sd
-	}
-	return upper, middle, lower
 }

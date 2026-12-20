@@ -75,17 +75,6 @@ type StrategyResultRow struct {
 	TestedAt     time.Time              `json:"tested_at"`
 }
 
-// LearningRecordRow represents a row in learning_records.
-type LearningRecordRow struct {
-	ID          int64                  `json:"id"`
-	AgentName   string                 `json:"agent_name"`
-	PatternType string                 `json:"pattern_type"`
-	Observation map[string]interface{} `json:"observation"`
-	Accuracy    float64                `json:"accuracy"`
-	SampleCount int                    `json:"sample_count"`
-	UpdatedAt   time.Time              `json:"updated_at"`
-}
-
 // Store wraps a pgxpool.Pool for LVHub PostgreSQL persistence.
 type Store struct {
 	Pool *pgxpool.Pool
@@ -273,24 +262,6 @@ func (s *Store) GetActiveSignals(ctx context.Context, limit int) ([]AgentSignalR
 		`SELECT id, agent_name, signal_type, symbol, direction, strength, metadata, created_at
 		 FROM agent_signals ORDER BY created_at DESC LIMIT $1`,
 		limit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanSignals(rows)
-}
-
-// GetSignalsBySymbol returns recent signals for a specific symbol.
-func (s *Store) GetSignalsBySymbol(ctx context.Context, symbol string, limit int) ([]AgentSignalRow, error) {
-	if limit <= 0 {
-		limit = 20
-	}
-	rows, err := s.Pool.Query(
-		ctx,
-		`SELECT id, agent_name, signal_type, symbol, direction, strength, metadata, created_at
-		 FROM agent_signals WHERE symbol = $1 ORDER BY created_at DESC LIMIT $2`,
-		symbol, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -496,52 +467,6 @@ func (s *Store) GetStrategyPerformance(ctx context.Context, limit int) ([]Strate
 			return nil, err
 		}
 		_ = json.Unmarshal(raw, &r.Result)
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-// UpsertLearningRecord inserts or updates a learning observation for an agent+pattern.
-func (s *Store) UpsertLearningRecord(ctx context.Context, agentName, patternType string, observation map[string]interface{}, accuracy float64, sampleCount int) error {
-	raw, err := json.Marshal(observation)
-	if err != nil {
-		return err
-	}
-	_, err = s.Pool.Exec(
-		ctx,
-		`INSERT INTO learning_records (agent_name, pattern_type, observation, accuracy, sample_count, updated_at)
-		 VALUES ($1, $2, $3::jsonb, $4, $5, NOW())
-		 ON CONFLICT (agent_name, pattern_type) DO UPDATE SET
-			observation = EXCLUDED.observation,
-			accuracy = EXCLUDED.accuracy,
-			sample_count = EXCLUDED.sample_count,
-			updated_at = NOW()`,
-		agentName, patternType, string(raw), accuracy, sampleCount,
-	)
-	return err
-}
-
-// GetLearningRecords fetches learning records for an agent.
-func (s *Store) GetLearningRecords(ctx context.Context, agentName string) ([]LearningRecordRow, error) {
-	rows, err := s.Pool.Query(
-		ctx,
-		`SELECT id, agent_name, pattern_type, observation, accuracy, sample_count, updated_at
-		 FROM learning_records WHERE agent_name = $1 ORDER BY updated_at DESC`,
-		agentName,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []LearningRecordRow
-	for rows.Next() {
-		var r LearningRecordRow
-		var raw []byte
-		if err := rows.Scan(&r.ID, &r.AgentName, &r.PatternType, &raw, &r.Accuracy, &r.SampleCount, &r.UpdatedAt); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(raw, &r.Observation)
 		out = append(out, r)
 	}
 	return out, rows.Err()

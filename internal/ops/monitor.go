@@ -176,13 +176,6 @@ func NewMonitor(sender Sender, chatID string, info StaticInfo, now func() time.T
 // SetSynchronous makes every send run inline (tests).
 func (m *Monitor) SetSynchronous() { m.dispatch = func(f func()) { f() } }
 
-// SetConsensusMode updates the consensus mode shown in health.
-func (m *Monitor) SetConsensusMode(mode string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.info.ConsensusMode = mode
-}
-
 func (m *Monitor) send(text string) {
 	if m.sender == nil || m.chatID == "" {
 		return

@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"time"
 
 	"github.com/rs/zerolog"
 
@@ -27,28 +26,6 @@ type SessionProfiler struct {
 // NewSessionProfiler constructs a SessionProfiler.
 func NewSessionProfiler(store *storage.Store, log zerolog.Logger) *SessionProfiler {
 	return &SessionProfiler{store: store, log: log}
-}
-
-// ClassifySessionIST maps a timestamp to opening/morning/midday/afternoon/closing.
-func ClassifySessionIST(t time.Time) string {
-	ist, err := time.LoadLocation("Asia/Kolkata")
-	if err != nil {
-		ist = time.FixedZone("IST", 5*3600+1800)
-	}
-	loc := t.In(ist)
-	hm := loc.Hour()*60 + loc.Minute()
-	switch {
-	case hm >= 9*60+15 && hm < 9*60+45:
-		return "opening"
-	case hm >= 9*60+45 && hm < 11*60+30:
-		return "morning"
-	case hm >= 11*60+30 && hm < 13*60+30:
-		return "midday"
-	case hm >= 13*60+30 && hm < 15*60:
-		return "afternoon"
-	default:
-		return "closing"
-	}
 }
 
 // RecordSession updates running averages in session_profiles.

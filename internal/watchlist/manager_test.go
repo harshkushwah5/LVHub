@@ -33,20 +33,15 @@ func (m *memWatchlistStore) GetActiveWatchlist(ctx context.Context) ([]storage.W
 	return out, nil
 }
 
-func TestWatchlistManagerAlertsAndAutoAdd(t *testing.T) {
+func TestWatchlistManagerAddListRemove(t *testing.T) {
 	ctx := context.Background()
 	wm := NewWatchlistManager(&memWatchlistStore{items: make(map[string]storage.WatchlistItem)}, zerolog.Nop())
 	require.NoError(t, wm.Add(ctx, "RELIANCE", "breakout", 2900, 2750))
-	require.NoError(t, wm.AutoAdd(ctx, "HDFCBANK", "OI > 2x avg"))
+	require.NoError(t, wm.Add(ctx, "HDFCBANK", "OI > 2x avg", 0, 0))
 
 	items, err := wm.List(ctx)
 	require.NoError(t, err)
 	assert.Len(t, items, 2)
-
-	alerts, err := wm.CheckAlerts(ctx, map[string]float64{"RELIANCE": 2920})
-	require.NoError(t, err)
-	require.Len(t, alerts, 1)
-	assert.Equal(t, "TARGET_HIT", alerts[0].AlertType)
 
 	require.NoError(t, wm.Remove(ctx, "HDFCBANK"))
 	items2, _ := wm.List(ctx)

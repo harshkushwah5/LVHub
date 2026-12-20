@@ -29,14 +29,6 @@ type OIChange struct {
 	DetectedAt time.Time `json:"detected_at"`
 }
 
-// EventLogRow represents a row in events_log.
-type EventLogRow struct {
-	ID        int64          `json:"id"`
-	EventType string         `json:"event_type"`
-	Payload   map[string]any `json:"payload"`
-	CreatedAt time.Time      `json:"created_at"`
-}
-
 // MTFAnalysis represents a row in multi_tf_analysis.
 type MTFAnalysis struct {
 	ID              int64          `json:"id"`
@@ -150,24 +142,6 @@ func (s *Store) GetRecentTicks(ctx context.Context, symbol string, limit int) ([
 	return out, rows.Err()
 }
 
-// GetTicksInWindow returns ticks between from and to.
-func (s *Store) GetTicksInWindow(ctx context.Context, symbol string, from, to time.Time) ([]PriceTick, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, symbol, ltp, volume, COALESCE(bid, 0), COALESCE(ask, 0), tick_time FROM price_ticks WHERE symbol = $1 AND tick_time >= $2 AND tick_time <= $3 ORDER BY tick_time ASC`, symbol, from, to)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []PriceTick
-	for rows.Next() {
-		var t PriceTick
-		if err := rows.Scan(&t.ID, &t.Symbol, &t.LTP, &t.Volume, &t.Bid, &t.Ask, &t.TickTime); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
 // InsertOIChange inserts an OI change alert row.
 func (s *Store) InsertOIChange(ctx context.Context, symbol string, strike float64, optType string, oldOI, newOI int, changePct float64) error {
 	_, err := s.Pool.Exec(ctx, `INSERT INTO oi_changes (symbol, strike, option_type, old_oi, new_oi, change_pct) VALUES ($1, $2, $3, $4, $5, $6)`, symbol, strike, optType, oldOI, newOI, changePct)
@@ -188,36 +162,6 @@ func (s *Store) GetRecentOIChanges(ctx context.Context, symbol string, since tim
 			return nil, err
 		}
 		out = append(out, o)
-	}
-	return out, rows.Err()
-}
-
-// LogEvent persists an event to events_log.
-func (s *Store) LogEvent(ctx context.Context, eventType string, payload map[string]any) error {
-	raw, _ := json.Marshal(payload)
-	_, err := s.Pool.Exec(ctx, `INSERT INTO events_log (event_type, payload) VALUES ($1, $2::jsonb)`, eventType, string(raw))
-	return err
-}
-
-// GetRecentEventsLog returns recent events of eventType.
-func (s *Store) GetRecentEventsLog(ctx context.Context, eventType string, limit int) ([]EventLogRow, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	rows, err := s.Pool.Query(ctx, `SELECT id, event_type, payload, created_at FROM events_log WHERE event_type = $1 ORDER BY created_at DESC LIMIT $2`, eventType, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []EventLogRow
-	for rows.Next() {
-		var e EventLogRow
-		var raw []byte
-		if err := rows.Scan(&e.ID, &e.EventType, &raw, &e.CreatedAt); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(raw, &e.Payload)
-		out = append(out, e)
 	}
 	return out, rows.Err()
 }
@@ -246,12 +190,6 @@ func (s *Store) GetLatestMTF(ctx context.Context, symbol string) (*MTFAnalysis, 
 	_ = json.Unmarshal(r15, &m.TF15m)
 	_ = json.Unmarshal(rd, &m.TFDaily)
 	return &m, nil
-}
-
-// InsertGreeks persists a Black-Scholes Greeks snapshot.
-func (s *Store) InsertGreeks(ctx context.Context, g GreeksSnapshot) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO greeks_snapshots (symbol, strike, option_type, expiry, spot, delta, gamma, theta, vega) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, g.Symbol, g.Strike, g.OptionType, g.Expiry, g.Spot, g.Delta, g.Gamma, g.Theta, g.Vega)
-	return err
 }
 
 // GetLatestGreeks returns recent Greeks snapshots for symbol and expiry.
@@ -371,12 +309,6 @@ func (s *Store) GetRiskState(ctx context.Context, date time.Time) (*RiskState, e
 		return nil, err
 	}
 	return &r, nil
-}
-
-// ActivateKillSwitch marks kill_switch_active=TRUE for date.
-func (s *Store) ActivateKillSwitch(ctx context.Context, date time.Time, reason string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE risk_state SET kill_switch_active = TRUE, kill_switch_reason = $1, updated_at = NOW() WHERE date = $2`, reason, date.Format("2006-01-02"))
-	return err
 }
 
 // InsertDailyReport inserts or updates a daily_reports row.

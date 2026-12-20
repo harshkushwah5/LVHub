@@ -100,11 +100,6 @@ func TestPatternTrackerAndParamTunerAndABTester(t *testing.T) {
 		}
 		require.NoError(t, pt.RecordTrade(ctx, TradeResult{Strategy: "orb", Symbol: "NIFTY", Timeframe: "5m", Outcome: outcome, PnL: pnl}))
 	}
-	wr, cnt, err := pt.QueryWinRate(ctx, map[string]any{"strategy": "orb", "trend_direction": "bullish"})
-	require.NoError(t, err)
-	assert.Equal(t, 6, cnt)
-	assert.Greater(t, wr, 80.0)
-
 	top, err := pt.GetTopPatterns(ctx, 5)
 	require.NoError(t, err)
 	require.Len(t, top, 1)
@@ -120,10 +115,10 @@ func TestPatternTrackerAndParamTunerAndABTester(t *testing.T) {
 	require.NoError(t, pstore.UpdateParamStats(ctx, id2, 70, 200, 35))
 	require.NoError(t, pstore.UpdateParamStats(ctx, id3, 45, 80, 35))
 
-	promoted, err := tuner.EvaluateAndPromote(ctx, "orb", 30)
+	proposed, err := tuner.ProposePromotion(ctx, "orb", 30)
 	require.NoError(t, err)
-	require.NotNil(t, promoted)
-	assert.Equal(t, id2, promoted.ID)
+	require.NotNil(t, proposed)
+	assert.Equal(t, id2, proposed.ID)
 
 	// ABTester significance
 	a := make([]float64, 55)

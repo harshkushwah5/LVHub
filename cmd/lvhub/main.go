@@ -307,7 +307,6 @@ func main() {
 	relGate := gate.NewReleaseGate(cfg.Risk, true)
 	lvBridge := bridge.NewLVTradeBridge(cfg.LVTradeBaseURL, nil, store)
 	lvBridge.Configure(cfg.LVTradeCallbackURL, cfg.LVTradeBridgeEnabled, cfg.LVTradeBridgeDryRun, log.Logger)
-	lvBridge.AttachAudit(auditLogger)
 	lvBridge.SetAPIKey(cfg.ServiceAPIKey)
 	if cfg.LVTradeBridgeCapped != "" {
 		log.Warn().Msg(cfg.LVTradeBridgeCapped)

@@ -57,11 +57,6 @@ func NewPriceFeed(
 	}
 }
 
-// SetYahooClient overrides the Yahoo Finance fallback client (for testing).
-func (pf *PriceFeed) SetYahooClient(y *clients.YahooClient) {
-	pf.yahoo = y
-}
-
 // SetMarketHoursOnly restricts Start polling to NSE market hours (Mon-Fri 09:15-15:30 IST).
 func (pf *PriceFeed) SetMarketHoursOnly(enabled bool) {
 	pf.marketHoursOnly = enabled

@@ -12,7 +12,6 @@ import (
 
 	"github.com/harshkushwah5/LVHub/internal/audit"
 	"github.com/harshkushwah5/LVHub/internal/backfill"
-	"github.com/harshkushwah5/LVHub/internal/backtest"
 	"github.com/harshkushwah5/LVHub/internal/bridge"
 	"github.com/harshkushwah5/LVHub/internal/clients"
 	"github.com/harshkushwah5/LVHub/internal/composer"
@@ -33,7 +32,6 @@ type Handlers struct {
 	startedAt     time.Time
 	tracker       *learning.PatternTracker
 	wl            *watchlist.WatchlistManager
-	btEngine      *backtest.BacktestEngine
 	bus           *eventbus.EventBus
 	riskMgr       *risk.RiskManagerV2
 	vix           *correlation.VIXAnalyzer
@@ -94,7 +92,6 @@ func NewHandlers(store *storage.Store) *Handlers {
 		startedAt:  time.Now().UTC(),
 		tracker:    tr,
 		wl:         wm,
-		btEngine:   backtest.NewBacktestEngine(nil, zerolog.Nop()),
 		vix:        correlation.NewVIXAnalyzer(nil),
 		sseLimiter: NewSSERateLimiter(),
 	}

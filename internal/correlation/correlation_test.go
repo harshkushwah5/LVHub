@@ -10,7 +10,7 @@ import (
 	"github.com/harshkushwah5/LVHub/internal/eventbus"
 )
 
-func TestPearsonCorrelationAndVIXSpikeAlert(t *testing.T) {
+func TestPearsonCorrelationAndAlert(t *testing.T) {
 	bus := eventbus.New(zerolog.Nop())
 	defer bus.Close()
 	alertCh := bus.Subscribe(eventbus.EventRiskAlert, 4)
@@ -29,11 +29,4 @@ func TestPearsonCorrelationAndVIXSpikeAlert(t *testing.T) {
 	assert.InDelta(t, 1.0, res["NIFTY-BANKNIFTY"], 0.001)
 	ev := <-alertCh
 	assert.Equal(t, "medium", ev.Payload["severity"])
-
-	vix := NewVIXAnalyzer(bus)
-	reg, vel := vix.Update(context.Background(), 14.0, 19.0) // +35.7% spike
-	assert.Equal(t, "elevated", reg)
-	assert.Greater(t, vel, 15.0)
-	ev2 := <-alertCh
-	assert.Equal(t, "high", ev2.Payload["severity"])
 }

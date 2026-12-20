@@ -49,11 +49,6 @@ func TestOptionsEnrichmentStorage(t *testing.T) {
 	assert.Equal(t, "CE", sigs[0].Direction)
 	assert.InDelta(t, 98.0, sigs[0].StopLoss, 0.01)
 
-	gotSig, err := store.GetOptionsSignalByID(ctx, sigID)
-	require.NoError(t, err)
-	require.NotNil(t, gotSig)
-	assert.Equal(t, "NIFTY", gotSig.Symbol)
-
 	// 2. Insert, query open, and close OptionsTrade
 	entryTime := time.Now().UTC().Add(-1 * time.Hour)
 	trade := OptionsTrade{

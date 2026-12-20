@@ -50,11 +50,6 @@ func NewABTester(store ABStore, tuner *ParamTuner, log zerolog.Logger) *ABTester
 	}
 }
 
-// CreateTest creates a new running A/B test.
-func (ab *ABTester) CreateTest(ctx context.Context, name string, variantA, variantB map[string]any) (int, error) {
-	return ab.store.CreateABTest(ctx, name, variantA, variantB)
-}
-
 // RecordOutcome records one trade result for variant "A" or "B".
 func (ab *ABTester) RecordOutcome(ctx context.Context, testID int, variant string, won bool, pnl float64) error {
 	ab.mu.Lock()
@@ -117,8 +112,8 @@ func (ab *ABTester) CheckSignificance(ctx context.Context, testID int) (*ABResul
 	return EvaluateSignificance(testID, aPnLs, bPnLs), nil
 }
 
-// ProposeConclusion says what ConcludeTest would do, without ending the test or registering a
-// variant: "" when the test would keep running.
+// ProposeConclusion says how the test would end, without ending it or registering a variant: a
+// significant winner, or inconclusive after 100 samples; "" when the test would keep running.
 func (ab *ABTester) ProposeConclusion(ctx context.Context, testID int) (string, error) {
 	res, err := ab.CheckSignificance(ctx, testID)
 	if err != nil {
@@ -131,41 +126,6 @@ func (ab *ABTester) ProposeConclusion(ctx context.Context, testID int) (string, 
 		return fmt.Sprintf("inconclusive after %d samples", res.SamplesA+res.SamplesB), nil
 	}
 	return "", nil
-}
-
-// ConcludeTest ends the test if significant or >=100 samples, promoting the winning variant.
-func (ab *ABTester) ConcludeTest(ctx context.Context, testID int, strategyName string) (*storage.ParamConfig, error) {
-	res, err := ab.CheckSignificance(ctx, testID)
-	if err != nil {
-		return nil, err
-	}
-	if !res.Significant && (res.SamplesA+res.SamplesB) < 100 {
-		return nil, nil
-	}
-	if !res.Significant {
-		if ab.store != nil {
-			_ = ab.store.EndTest(ctx, testID, "inconclusive")
-		}
-		return nil, nil
-	}
-
-	if ab.store != nil {
-		_ = ab.store.EndTest(ctx, testID, res.Winner)
-		tests, _ := ab.store.GetRunningTests(ctx)
-		for _, t := range tests {
-			if t.ID == testID && ab.tuner != nil {
-				params := t.VariantA
-				if res.Winner == "B" {
-					params = t.VariantB
-				}
-				id, regErr := ab.tuner.RegisterVariant(ctx, strategyName, params)
-				if regErr == nil {
-					return &storage.ParamConfig{ID: id, StrategyName: strategyName, Params: params, IsActive: true}, nil
-				}
-			}
-		}
-	}
-	return nil, nil
 }
 
 func meanStd(vals []float64) (float64, float64) {

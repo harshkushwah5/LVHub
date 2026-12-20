@@ -3,7 +3,6 @@ package composer
 import (
 	"context"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -119,23 +118,4 @@ func (p *Promoter) PromoteToLive(ctx context.Context, strategyID int) error {
 		return fmt.Errorf("cap reached: %d active strategies", len(actives))
 	}
 	return p.store.UpdateStrategyStatus(ctx, strategyID, "live", "")
-}
-
-// pValueTwoProp computes a two-sided two-proportion z-test p-value (NIST Engineering Statistics Handbook).
-func pValueTwoProp(w1, n1, w2, n2 int) float64 {
-	if n1 <= 0 || n2 <= 0 {
-		return 1.0
-	}
-	p1 := float64(w1) / float64(n1)
-	p2 := float64(w2) / float64(n2)
-	pPool := float64(w1+w2) / float64(n1+n2)
-	if pPool <= 0 || pPool >= 1 {
-		return 1.0
-	}
-	se := math.Sqrt(pPool * (1.0 - pPool) * (1.0/float64(n1) + 1.0/float64(n2)))
-	if se == 0 {
-		return 1.0
-	}
-	z := math.Abs(p1-p2) / se
-	return math.Erfc(z / math.Sqrt2)
 }
