@@ -38,3 +38,44 @@ Agent weights and thresholds in LVHub are heuristics, not a validated edge. The 
   unchanged.
 - **Back on** after two clean weeks of the base loop (research cycles, scorecard, paper trader and
   alerts running without a stall or an unexplained failure).
+
+## 5. Volatility forecast in shadow (`volatility_shadow`)
+
+- **Now:** measurement only (no vote, no weight in `consensus_scored`, no trade, no signal in any report).
+- **Ledger row:** written to `agent_predictions` with `agent = "volatility_shadow"`, `symbol = "NIFTY"`,
+  `agent_version = "2026-12-27"`.
+- **Formula (for the next 30 minutes of NIFTY at each research cycle):**
+  - `implied_move = spot × ATM_IV × sqrt(30 / (252 × 375))`, where `ATM_IV` is the mean decimal implied
+    volatility of the nearest-expiry ATM CE and PE rows in `options_chain_snapshots` captured within
+    15 minutes of `cycle_at` (`iv > 0`).
+  - `forecast_move` = exponentially weighted mean (half-life = 6 periods, decay `0.5^(1/6)`) of the
+    absolute 30-minute spot moves (`|end - start|`) over the last 20 completed non-overlapping 30-minute
+    periods (09:30–15:00 IST) taken from the current session and the previous session.
+  - **Prediction:** `"larger"` if `forecast_move > implied_move`, otherwise `"smaller"`.
+  - **Outcome (30m horizon only, ±3 min window):** actual absolute move `|spot_30m - spot|` compared
+    against `implied_move`. Correct when `(actual > implied_move)` matches `(prediction == "larger")`,
+    wrong when opposite, flat when `actual == implied_move`, unscored when no spot exists in the window.
+- **Sampling & baselines:** non-overlapping 30-minute blocks (09:30–15:00 IST), identical to the other
+  agents. Three baselines are scored alongside `volatility_shadow` on the exact same decisive rows:
+  `always larger`, `always smaller`, and `same as previous period` (previous completed period's actual
+  move against its own implied move).
+- **Verdict rules:** unchanged (`n < 100` is `insufficient sample`; `skill` requires the Wilson 95% lower
+  bound above 50% and above the best baseline on the same rows).
+- **Missing or stale IV:** when ATM IV is absent, zero, or older than 15 minutes (or when fewer than 1
+  completed 30-minute move is available), no row is written and the skip reason (`missing_atm_iv`,
+  `stale_atm_iv`, `insufficient_history`) is counted.
+- **Isolation:** `volatility_shadow` is never added to `ScoredAgents`, consensus, the release gate, or
+  any directional report.
+
+## 6. Session day type (`session_day_types`)
+
+- **Now:** measurement metadata only (no vote, no trade, no effect on consensus or the gate).
+- **Recorded once per IST session** at the first research cycle, into `session_day_types`:
+  - `expiry`: the nearest NIFTY expiry in `options_chain_snapshots` is today (IST date).
+  - `event`: today's IST date is tagged as an event day in LVTrade's calendar file (configured via
+    `calendar.path` / `LVTRADE_CALENDAR_PATH`).
+  - `other`: neither expiry nor event, and the calendar file was read successfully.
+  - `unknown`: today is not an expiry day and the calendar file could not be read or is unconfigured.
+    Never guess.
+- **Reporting:** `lvhub scorecard` shows a breakdown by day type, and `lvhub decisions-status` shows
+  the number of scored sessions per day type.
