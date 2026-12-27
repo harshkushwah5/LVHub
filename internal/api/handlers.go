@@ -136,16 +136,23 @@ func (h *Handlers) GetHealth(c *fiber.Ctx) error {
 	if h.store != nil && h.store.Pool != nil {
 		dbOK = h.store.Pool.Ping(c.Context()) == nil
 	}
+	keySet := h.serviceAPIKey != ""
 	if h.health != nil {
-		return c.JSON(h.health(dbOK))
+		body := h.health(dbOK)
+		if body == nil {
+			body = make(map[string]any)
+		}
+		body["service_api_key_set"] = keySet
+		return c.JSON(body)
 	}
 	return c.JSON(fiber.Map{
-		"status":         "healthy",
-		"build":          ops.Build(),
-		"started_at":     h.startedAt.Format(time.RFC3339),
-		"uptime_seconds": int64(time.Since(h.startedAt).Seconds()),
-		"postgres_ok":    dbOK,
-		"note":           "research loop not attached",
+		"status":              "healthy",
+		"build":               ops.Build(),
+		"started_at":          h.startedAt.Format(time.RFC3339),
+		"uptime_seconds":      int64(time.Since(h.startedAt).Seconds()),
+		"postgres_ok":         dbOK,
+		"service_api_key_set": keySet,
+		"note":                "research loop not attached",
 	})
 }
 

@@ -20,7 +20,7 @@ func APIKeyMiddleware(expectedKey string, auditLog ...*audit.Logger) fiber.Handl
 			if al != nil {
 				al.Record(c.Context(), "auth_failure", "api:"+c.IP(), c.Path(), map[string]any{"reason": "api_key_not_configured"}, "denied")
 			}
-			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "service api key not configured"})
 		}
 		key := c.Get("X-API-Key")
 		if key == "" || subtle.ConstantTimeCompare([]byte(key), []byte(expectedKey)) != 1 {

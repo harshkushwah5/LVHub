@@ -33,11 +33,9 @@ func NewServer(store *storage.Store, customHandlers ...*Handlers) *fiber.App {
 	app.Get("/metrics", monitoring.FiberMetricsHandler)
 	app.Get("/api/health", h.GetHealth)
 
-	// Service-to-service endpoint (LVTrade bridge posting back) — authenticated via service API key
-	serviceMW := func(c *fiber.Ctx) error { return c.Next() }
-	if h.serviceAPIKey != "" {
-		serviceMW = APIKeyMiddleware(h.serviceAPIKey, h.audit)
-	}
+	// Service-to-service endpoints fail closed when LVHUB_SERVICE_API_KEY is empty (503)
+	// and reject missing or wrong X-API-Key headers (401).
+	serviceMW := APIKeyMiddleware(h.serviceAPIKey, h.audit)
 	app.Post("/api/signals/incoming", serviceMW, h.PostIncomingSignal)
 	if h.lvCallback != nil {
 		app.Post("/api/lvtrade/callback", serviceMW, h.lvCallback.HandleCallback)
