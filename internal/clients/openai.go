@@ -20,6 +20,15 @@ type OpenAIClient struct {
 	baseURL    string
 	httpClient *http.Client
 	breaker    *circuit.Breaker
+	calls      dailyCallCounter
+}
+
+// CallsOn returns the number of outbound OpenAI HTTP calls made on the given IST date.
+func (c *OpenAIClient) CallsOn(date time.Time) int {
+	if c == nil {
+		return 0
+	}
+	return c.calls.countOn(date)
 }
 
 // NewOpenAIClient creates an OpenAIClient (default gpt-4o-mini).
@@ -67,6 +76,7 @@ func (c *OpenAIClient) ChatCompletion(ctx context.Context, system, user string) 
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+		c.calls.inc(time.Now())
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
 			return err

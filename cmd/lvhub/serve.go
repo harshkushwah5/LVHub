@@ -130,6 +130,9 @@ func serve(ctx context.Context, cfg *config.Config, store *storage.Store, angelC
 	abTester := learning.NewABTester(store, paramTuner, log.Logger)
 	selfOpt := learning.NewSelfOptimizer(patternTracker, paramTuner, abTester, tgClient, cfg.TelegramChatID, store, log.Logger)
 	dailyRpt := reports.NewDailyGenerator(store, tgClient, cfg.TelegramChatID, log.Logger)
+	dailyRpt.SetPaidAPICounts(func(date time.Time) (int, int) {
+		return tavilyClient.CallsOn(date), openaiClient.CallsOn(date)
+	})
 	dailyRpt.SetExtraLines(func(c context.Context) []string {
 		var out []string
 		if lines, err := scorecard.Load(c, store, 30, time.Now()); err != nil {

@@ -27,6 +27,15 @@ type TavilyClient struct {
 	baseURL    string
 	httpClient *http.Client
 	limiter    *ratelimit.Limiter
+	calls      dailyCallCounter
+}
+
+// CallsOn returns the number of outbound Tavily HTTP calls made on the given IST date.
+func (c *TavilyClient) CallsOn(date time.Time) int {
+	if c == nil {
+		return 0
+	}
+	return c.calls.countOn(date)
 }
 
 // NewTavilyClient creates a TavilyClient (5 req/min rate limiter).
@@ -90,6 +99,7 @@ func (c *TavilyClient) doSearch(ctx context.Context, payload map[string]any) ([]
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	c.calls.inc(time.Now())
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, err
