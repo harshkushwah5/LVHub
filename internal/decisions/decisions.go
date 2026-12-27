@@ -28,6 +28,7 @@ const (
 	Met        = "MET"
 	NotMet     = "NOT MET"
 	CannotTell = "CANNOT TELL"
+	Shadow     = "SHADOW" // measurement only; never counted as a decision precondition
 )
 
 // Thresholds from the 2026-12-20b spec and docs/DECISIONS.md.
@@ -72,6 +73,11 @@ type Source interface {
 	AgentPredictionsSince(ctx context.Context, since time.Time) ([]storage.AgentPrediction, error)
 }
 
+// ShadowSource is an optional extension of Source providing session day-type metadata.
+type ShadowSource interface {
+	SessionDayTypes(ctx context.Context) ([]storage.SessionDayType, error)
+}
+
 // Facts is everything read, with the error of each read.
 type Facts struct {
 	Cycles           map[string]int
@@ -88,6 +94,9 @@ type Facts struct {
 	OutboundErr      error
 	Lines            []scorecard.Line
 	LinesErr         error
+	VolShadow        scorecard.VolatilityLine
+	DayTypeSummary   []scorecard.DayTypeSummary
+	DayTypesErr      error
 	Approval         string
 	ApprovalErr      error
 }
@@ -101,11 +110,24 @@ func Gather(ctx context.Context, src Source, approvalsPath string, now time.Time
 	f.OptionDays, f.OptionDaysErr = src.OptionHistoryPerDay(ctx)
 	f.Events, f.EventsErr = src.OpsEvents(ctx)
 	f.Outbound, f.OutboundErr = src.OutboundFacts(ctx, Since)
-	if preds, err := src.AgentPredictionsSince(ctx, time.Time{}); err != nil {
+	var preds []storage.AgentPrediction
+	if rows, err := src.AgentPredictionsSince(ctx, time.Time{}); err != nil {
 		f.LinesErr = err
 	} else {
+		preds = rows
 		f.Lines = scorecard.Build(preds)
+		f.VolShadow = scorecard.SummariseVolatility(preds)
 	}
+	var dayTypes []storage.SessionDayType
+	if ss, ok := src.(ShadowSource); ok {
+		dt, err := ss.SessionDayTypes(ctx)
+		if err != nil {
+			f.DayTypesErr = err
+		} else {
+			dayTypes = dt
+		}
+	}
+	f.DayTypeSummary = scorecard.BreakdownByDayType(preds, dayTypes)
 	f.Approval, f.ApprovalErr = ReadApproval(approvalsPath)
 	return f
 }
@@ -512,6 +534,49 @@ func Evaluate(f Facts, now time.Time) []Row {
 	return rows
 }
 
+// ShadowRows returns the two informational shadow-measurement rows (never counted as decisions).
+func ShadowRows(f Facts) []Row {
+	readErr := func(what string, err error) string { return fmt.Sprintf("%s could not be read: %v", what, err) }
+	v := f.VolShadow
+	if v.Agent == "" {
+		v.Agent = scorecard.AgentVolatilityShadow
+		v.Verdict = scorecard.VerdictInsufficient
+	}
+	volRow := Row{
+		Decision:  scorecard.AgentVolatilityShadow,
+		Condition: "shadow measurement only (no vote, no weight, no trade)",
+		Numbers:   []string{fmt.Sprintf("n=%d, verdict=%s", v.N, v.Verdict)},
+		Status:    Shadow,
+	}
+	nums := make([]string, 0, len(scorecard.AllDayTypes))
+	if len(f.DayTypeSummary) == 0 {
+		for _, t := range scorecard.AllDayTypes {
+			nums = append(nums, fmt.Sprintf("%s: 0", t))
+		}
+	} else {
+		for _, d := range f.DayTypeSummary {
+			nums = append(nums, fmt.Sprintf("%s: %d", d.DayType, d.Sessions))
+		}
+	}
+	dtRow := Row{
+		Decision:  "Scored sessions by day type",
+		Condition: "metadata breakdown only (expiry / event / other / unknown)",
+		Numbers:   nums,
+		Status:    Shadow,
+	}
+	if f.DayTypesErr != nil {
+		dtRow.Missing = []string{readErr("session_day_types", f.DayTypesErr)}
+	}
+	return []Row{volRow, dtRow}
+}
+
+// RunWithShadow gathers, evaluates the 6 pending decisions plus the 2 shadow measurement rows, and prints them.
+func RunWithShadow(ctx context.Context, src Source, approvalsPath string, w io.Writer, asJSON bool, now time.Time) ([]Row, error) {
+	f := Gather(ctx, src, approvalsPath, now)
+	rows := append(Evaluate(f, now), ShadowRows(f)...)
+	return rows, Write(w, rows, asJSON, now)
+}
+
 // CountMet is the number of decisions whose condition is met.
 func CountMet(rows []Row) int {
 	n := 0
@@ -523,9 +588,19 @@ func CountMet(rows []Row) int {
 	return n
 }
 
+func countDecisions(rows []Row) int {
+	n := 0
+	for _, r := range rows {
+		if r.Status != Shadow {
+			n++
+		}
+	}
+	return n
+}
+
 // DailyLine is the one line for the 15:45 Telegram message.
 func DailyLine(rows []Row) string {
-	return fmt.Sprintf("Pending decisions: %d of %d preconditions MET (lvhub decisions-status for details).", CountMet(rows), len(rows))
+	return fmt.Sprintf("Pending decisions: %d of %d preconditions MET (lvhub decisions-status for details).", CountMet(rows), countDecisions(rows))
 }
 
 // Write prints the rows as text or JSON.
@@ -548,7 +623,7 @@ func Write(w io.Writer, rows []Row, asJSON bool, now time.Time) error {
 		}
 		fmt.Fprintln(w)
 	}
-	_, err := fmt.Fprintf(w, "%d of %d MET\n", CountMet(rows), len(rows))
+	_, err := fmt.Fprintf(w, "%d of %d MET\n", CountMet(rows), countDecisions(rows))
 	return err
 }
 

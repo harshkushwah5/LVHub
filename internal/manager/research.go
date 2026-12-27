@@ -60,6 +60,7 @@ type ResearchManager struct {
 	cadenceMu     sync.Mutex
 	agentObserver func(name string, err error)
 	ledger        *scorecard.Ledger
+	shadow        *shadowRecorder
 	consensusMode string
 	weights       *weightSource
 	minInterval   map[string]time.Duration
@@ -326,6 +327,9 @@ func (m *ResearchManager) RunCycle(ctx context.Context) (ConsensusResult, error)
 	if m.ledger != nil {
 		m.ledger.Record(ctx, append(buildCycleRows(cycleAt, reports, mtfForLedger, cons), scoredRows...))
 		m.ledger.ScoreMatured(ctx, m.clock())
+	}
+	if m.shadow != nil {
+		m.shadow.recordCycle(ctx, cycleAt, cycleSpots(reports)["NIFTY"], m.ledger)
 	}
 
 	if m.store != nil {

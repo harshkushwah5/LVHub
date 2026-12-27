@@ -98,6 +98,9 @@ type Config struct {
 	AgentMinIntervalMinutes map[string]int `mapstructure:"-"`
 	// ConsensusMode: consensus.mode, "equal" (default) or "scored".
 	ConsensusMode string `mapstructure:"-"`
+	// LVTradeCalendarPath: calendar.path / LVTRADE_CALENDAR_PATH for event day classification.
+	// Empty means unconfigured (non-expiry days are stored as "unknown").
+	LVTradeCalendarPath string `mapstructure:"-"`
 }
 
 // Load reads .env (via Viper) and config.yaml, applying environment overrides.
@@ -181,6 +184,7 @@ func Load(configPaths ...string) (*Config, error) {
 		"LVHUB_ADMIN_EMAILS", "LVHUB_SERVICE_API_KEY",
 		"TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ADMIN_CHAT_IDS",
 		"LVTRADE_BRIDGE_ENABLED", "LVTRADE_BRIDGE_DRY_RUN", "LVTRADE_CALLBACK_URL", "LVTRADE_DATA_PATH",
+		"LVTRADE_CALENDAR_PATH",
 		"COMPOSER_ENABLED", "COMPOSER_MAX_ACTIVE", "COMPOSER_MIN_SAMPLES", "COMPOSER_MIN_EDGE_PCT",
 	} {
 		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -237,6 +241,10 @@ func Load(configPaths ...string) (*Config, error) {
 		ThrottleDurationHours:       v.GetInt("composer_automation.cost_guard.throttle_duration_hours"),
 	}
 	cfg.ConsensusMode = strings.ToLower(strings.TrimSpace(v.GetString("consensus.mode")))
+	cfg.LVTradeCalendarPath = strings.TrimSpace(v.GetString("lvtrade_calendar_path"))
+	if cfg.LVTradeCalendarPath == "" {
+		cfg.LVTradeCalendarPath = strings.TrimSpace(v.GetString("calendar.path"))
+	}
 	applyBridgeCeiling(cfg, v.IsSet("lvtrade_bridge.enabled"), v.GetBool("lvtrade_bridge.enabled"),
 		v.IsSet("lvtrade_bridge.dry_run"), v.GetBool("lvtrade_bridge.dry_run"))
 	cfg.AgentMinIntervalMinutes = map[string]int{

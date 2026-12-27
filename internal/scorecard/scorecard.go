@@ -205,6 +205,9 @@ func (l *Ledger) ScoreMatured(ctx context.Context, now time.Time) int {
 // ScoreRow fills whichever horizons have matured by now, from the same day's cycle spots.
 // It reports whether anything changed. Never uses a price from outside the window.
 func ScoreRow(p *storage.AgentPrediction, now time.Time, spots []storage.SpotPoint) bool {
+	if p.Agent == AgentVolatilityShadow {
+		return ScoreVolatilityRow(p, now, spots)
+	}
 	changed := false
 	str := func(s string) *string { return &s }
 	f := func(v float64) *float64 { return &v }
@@ -446,6 +449,9 @@ func terciles(dec []decisive) []Tercile {
 func Build(rows []storage.AgentPrediction) []Line {
 	groups := map[string][]storage.AgentPrediction{}
 	for _, p := range rows {
+		if p.Agent == AgentVolatilityShadow {
+			continue // scored separately with its own baselines; never appears as a directional agent
+		}
 		k := p.Agent + "\x00" + p.AgentVersion + "\x00" + p.Symbol
 		groups[k] = append(groups[k], p)
 	}

@@ -98,6 +98,7 @@ func serve(ctx context.Context, cfg *config.Config, store *storage.Store, angelC
 	mgr.SetConsensus(cfg.ConsensusMode, store)
 	ledger := scorecard.NewLedger(store)
 	mgr.AttachLedger(ledger)
+	mgr.AttachShadowRecorder(store, cfg.LVTradeCalendarPath)
 
 	if subcmd == "run" {
 		res, runErr := mgr.RunCycle(ctx)
